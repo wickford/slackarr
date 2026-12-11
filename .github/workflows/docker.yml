@@ -1,0 +1,89 @@
+name: Docker image
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.4'
+      - name: Test source
+        run: go test ./...
+      - name: Set image tags
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "name=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - name: Build container
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker build --platform linux/amd64 --build-arg VERSION="$TAG" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --tag "$IMAGE:$TAG" --tag "$IMAGE:latest" .
+      - name: Test container without a Slack account
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker compose config --quiet
+          docker volume create slackarr-smoke-data
+          trap 'docker rm -f slackarr-smoke >/dev/null 2>&1 || true; docker volume rm slackarr-smoke-data >/dev/null 2>&1 || true' EXIT
+          docker run -d --name slackarr-smoke --init --network none \
+            --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,noexec,nosuid,size=16m,mode=1777 \
+            -v slackarr-smoke-data:/home/slackarr/.slackarr "$IMAGE:$TAG"
+          ready=false
+          for attempt in $(seq 1 20); do
+            if docker exec slackarr-smoke sh -c 'test -S /home/slackarr/.slackarr/daemon.sock && slackarr status' | grep -q '^Daemon:  running'; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = true
+          test "$(docker exec slackarr-smoke id -u)" = 10001
+          docker exec slackarr-smoke slackarr --version
+          docker stop --time 15 slackarr-smoke
+          test "$(docker inspect --format '{{.State.ExitCode}}' slackarr-smoke)" = 0
+      - name: Sign in to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"

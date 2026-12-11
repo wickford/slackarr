@@ -1,0 +1,20 @@
+/slackarr
+/slackarr-daemon
+/bin/
+dist/
+*.exe
+*.test
+*.out
+vendor/
+.DS_Store
+
+# Local credentials, runtime state and NAS configuration must never be committed.
+.env
+.env.*
+.slackarr/
+data/
+*.log
+master.key
+*.json.enc
+compose.override.yaml
+compose.override.yml

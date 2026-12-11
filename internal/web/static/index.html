@@ -1,0 +1,1733 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>slackarr</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --surface: #f1f3f6;
+      --border: #e2e6ec;
+      --border-subtle: #edf0f4;
+      --fg: #111827;
+      --muted: #6b7280;
+      --primary: #16a34a;
+      --primary-hover: #15803d;
+      --primary-fg: #ffffff;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+      --info: #2563eb;
+      --code: #0f172a;
+      --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --shadow-lg: 0 18px 40px rgba(15, 23, 42, 0.16);
+      --radius: 12px;
+      --radius-sm: 8px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0c1015;
+        --card: #131922;
+        --surface: #1a222d;
+        --border: #263040;
+        --border-subtle: #1e2734;
+        --fg: #f3f4f6;
+        --muted: #9ca3af;
+        --primary: #22c55e;
+        --primary-hover: #16a34a;
+        --primary-fg: #052e16;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --error: #f87171;
+        --info: #60a5fa;
+        --code: #e5e7eb;
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+        --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0c1015;
+      --card: #131922;
+      --surface: #1a222d;
+      --border: #263040;
+      --border-subtle: #1e2734;
+      --fg: #f3f4f6;
+      --muted: #9ca3af;
+      --primary: #22c55e;
+      --primary-hover: #16a34a;
+      --primary-fg: #052e16;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #f87171;
+      --info: #60a5fa;
+      --code: #e5e7eb;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--code);
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    .hidden { display: none !important; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Centered Auth & Setup Screens */
+    .center-screen {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-lg { width: 12px; height: 12px; }
+    .dot-success { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent); }
+    .dot-warning { background: var(--warning); }
+    .dot-error { background: var(--error); }
+    .dot-info { background: var(--info); }
+    .dot-muted { background: var(--muted); }
+
+    /* Main Container */
+    .shell {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .title-group { min-width: 0; }
+    .title-line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .subtitle {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 13px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) { background: var(--surface); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-danger {
+      background: var(--error);
+      border-color: var(--error);
+      color: #ffffff;
+    }
+
+    .btn-danger:hover:not(:disabled) { opacity: 0.9; background: var(--error); }
+
+    .btn-ghost-danger {
+      color: var(--muted);
+      background: var(--surface);
+    }
+
+    .btn-ghost-danger:hover:not(:disabled) {
+      color: var(--error);
+      border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+    }
+
+    .btn-sm { padding: 6px 11px; }
+    .btn-full { width: 100%; padding: 10px 14px; font-size: 13px; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 2px 9px;
+      border-radius: 999px;
+      line-height: 1.4;
+    }
+
+    .badge-success {
+      background: color-mix(in srgb, var(--success) 14%, transparent);
+      color: var(--success);
+      border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
+    }
+    .badge-warning {
+      background: color-mix(in srgb, var(--warning) 15%, transparent);
+      color: var(--warning);
+      border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+    }
+    .badge-error {
+      background: color-mix(in srgb, var(--error) 14%, transparent);
+      color: var(--error);
+      border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+    }
+    .badge-info {
+      background: color-mix(in srgb, var(--info) 14%, transparent);
+      color: var(--info);
+      border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
+    }
+    .badge-muted {
+      background: color-mix(in srgb, var(--muted) 12%, transparent);
+      color: var(--muted);
+      border: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+      overflow-x: auto;
+    }
+
+    .tab {
+      appearance: none;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 10px 14px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .tab:hover { color: var(--fg); }
+    .tab.active {
+      color: var(--fg);
+      border-bottom-color: var(--primary);
+      font-weight: 600;
+    }
+
+    /* Toast */
+    .toast {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--card);
+      font-size: 12px;
+      box-shadow: var(--shadow);
+    }
+
+    .toast-error {
+      border-color: color-mix(in srgb, var(--error) 40%, var(--border));
+      color: var(--error);
+    }
+
+    /* Cards */
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+
+    .ws-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .ws-identity { min-width: 0; flex: 1 1 240px; }
+    .ws-name-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .ws-user {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .ws-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ws-alert {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: color-mix(in srgb, var(--error) 10%, transparent);
+      border: 1px solid color-mix(in srgb, var(--error) 28%, transparent);
+      color: var(--error);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .ws-meta {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 20px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .ws-meta-left {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+    }
+
+    .ws-meta strong { color: var(--fg); font-weight: 500; }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+    }
+
+    .empty-state p {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 6px 0 18px;
+    }
+
+    /* Logs */
+    .card-flush { padding: 0; overflow: hidden; }
+    .card-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .log-box {
+      background: var(--bg);
+      padding: 14px 18px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.65;
+      max-height: 460px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .log-line { color: var(--muted); }
+    .log-line-err { color: var(--error); }
+    .log-line-warn { color: var(--warning); }
+
+    /* Settings Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 700px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .card { padding: 16px; }
+    }
+
+    .info-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      font-size: 12px;
+    }
+
+    .info-tile-title { font-weight: 600; color: var(--fg); margin-bottom: 4px; }
+    .info-tile p { margin: 0; color: var(--muted); }
+
+    /* Forms & Inputs */
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      margin-bottom: 5px;
+      color: var(--fg);
+    }
+
+    .label-hint { color: var(--muted); font-weight: 400; }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="time"],
+    select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    input[type="time"]:focus,
+    select:focus {
+      border-color: var(--primary);
+    }
+
+    .mono-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+      font-size: 12px !important;
+    }
+
+    /* Modals */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: color-mix(in srgb, var(--bg) 72%, transparent);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 500px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+    }
+
+    .modal-sm { max-width: 400px; }
+
+    .modal-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .modal-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+    }
+
+    .modal-foot {
+      margin-top: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .guide-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 13px 14px;
+      margin-bottom: 16px;
+      font-size: 12px;
+    }
+
+    .guide-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .guide-box ol {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--muted);
+    }
+
+    .guide-box li { margin-bottom: 4px; }
+    .guide-box li strong { color: var(--fg); font-weight: 500; }
+
+    .days-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .day-pill {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      border-radius: var(--radius-sm);
+      padding: 8px 4px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+    }
+
+    .day-pill.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    .preset-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .preset-row-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .slider-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--primary);
+    }
+
+    .form-error {
+      color: var(--error);
+      font-size: 12px;
+      margin-top: 8px;
+    }
+
+    .stat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      margin: 12px 0;
+    }
+
+    .code-block {
+      margin: 12px 0 0;
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      white-space: pre;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SETUP REQUIRED SCREEN (fail-closed when SLACKARR_WEB_PASSWORD is not set) -->
+  <main id="screen-setup" class="center-screen hidden">
+    <div class="auth-card">
+      <div class="brand-row" style="margin-bottom: 16px;">
+        <div class="brand-icon"><span class="dot dot-lg dot-warning"></span></div>
+        <div>
+          <h1>slackarr</h1>
+          <p class="subtitle">Password setup required</p>
+        </div>
+      </div>
+      <p style="font-size: 13px; color: var(--muted); margin: 0 0 12px;">
+        The Web UI is locked because <code>SLACKARR_WEB_PASSWORD</code> is not set yet. Set a password in your Docker Compose environment variables and restart the container to unlock access.
+      </p>
+      <div class="code-block">environment:
+  SLACKARR_WEB_PASSWORD: "your-strong-password"</div>
+      <p style="font-size: 12px; color: var(--muted); margin: 14px 0 0;">
+        Your background Slack daemon is unaffected and continues running normally.
+      </p>
+    </div>
+  </main>
+
+  <!-- LOGIN SCREEN -->
+  <main id="screen-login" class="center-screen hidden">
+    <div class="auth-card">
+      <div class="brand-row" style="margin-bottom: 20px;">
+        <div class="brand-icon"><span class="dot dot-lg dot-success"></span></div>
+        <div>
+          <h1>slackarr</h1>
+          <p class="subtitle">Sign in to manage your Slack workspaces</p>
+        </div>
+      </div>
+      <form id="form-login">
+        <div class="field">
+          <label for="login-password">Dashboard Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+        </div>
+        <div id="login-error" class="form-error hidden"></div>
+        <div style="margin-top: 16px;">
+          <button id="btn-login-submit" type="submit" class="btn btn-primary btn-full">Unlock Dashboard</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <!-- MAIN DASHBOARD -->
+  <div id="screen-app" class="shell hidden">
+    <header class="header">
+      <div class="brand-row">
+        <div class="brand-icon"><span id="header-dot" class="dot dot-lg dot-success"></span></div>
+        <div class="title-group">
+          <div class="title-line">
+            <h1>slackarr</h1>
+            <span id="daemon-badge" class="badge badge-success">Daemon running</span>
+          </div>
+          <p id="header-meta" class="subtitle tabular">Loading...</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-theme" type="button" class="btn" title="Toggle theme">Theme</button>
+        <button id="btn-refresh" type="button" class="btn">Refresh</button>
+        <button id="btn-add-ws" type="button" class="btn btn-primary">+ Add Workspace</button>
+        <button id="btn-logout" type="button" class="btn">Sign Out</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="workspaces">
+        Workspaces <span id="tab-ws-count" class="tabular" style="opacity: 0.7;">(0)</span>
+      </button>
+      <button type="button" class="tab" data-tab="logs">Logs</button>
+      <button type="button" class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <div id="toast" class="toast hidden" role="status">
+      <span id="toast-msg"></span>
+      <button id="toast-close" type="button" class="btn btn-sm">Dismiss</button>
+    </div>
+
+    <!-- WORKSPACES VIEW -->
+    <section id="view-workspaces" class="stack"></section>
+
+    <!-- LOGS VIEW -->
+    <section id="view-logs" class="hidden">
+      <div class="card card-flush">
+        <div class="card-header">
+          <div>
+            <h2>Daemon Activity Log</h2>
+            <p class="subtitle">Recent lines from <code>~/.slackarr/daemon.log</code></p>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <select id="log-filter" style="width: auto; padding: 6px 10px; font-size: 12px;">
+              <option value="all">All events</option>
+              <option value="warn">Warnings &amp; errors</option>
+            </select>
+            <button id="btn-reload-logs" type="button" class="btn btn-sm">Reload</button>
+          </div>
+        </div>
+        <div id="log-box" class="log-box">Loading logs...</div>
+      </div>
+    </section>
+
+    <!-- SETTINGS VIEW -->
+    <section id="view-settings" class="hidden stack">
+      <div class="grid-2">
+        <div class="card">
+          <h2>Schedule Timezone</h2>
+          <p class="subtitle">Used to evaluate start and end hours for all workspaces.</p>
+          <form id="form-tz" style="margin-top: 14px;">
+            <div class="field">
+              <label for="tz-input">IANA Timezone <span class="label-hint">(e.g. America/Los_Angeles, UTC)</span></label>
+              <input id="tz-input" type="text" list="tz-presets" placeholder="America/Los_Angeles" />
+              <datalist id="tz-presets">
+                <option value="America/Los_Angeles"></option>
+                <option value="America/Denver"></option>
+                <option value="America/Chicago"></option>
+                <option value="America/New_York"></option>
+                <option value="America/Phoenix"></option>
+                <option value="Europe/London"></option>
+                <option value="Europe/Berlin"></option>
+                <option value="Europe/Bucharest"></option>
+                <option value="Asia/Tokyo"></option>
+                <option value="Australia/Sydney"></option>
+                <option value="UTC"></option>
+              </datalist>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Timezone</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Background Daemon</h2>
+          <p class="subtitle">Controls the Slack connection loop running alongside this Web UI.</p>
+          <div class="stat-row">
+            <span style="color: var(--muted);">Daemon status</span>
+            <span id="settings-daemon-status" style="font-weight: 600;">Checking...</span>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <button id="btn-daemon-reload" type="button" class="btn">Reload Sessions</button>
+            <button id="btn-pause-all" type="button" class="btn">Pause All Workspaces</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-bottom: 12px;">Security &amp; Storage</h2>
+        <div class="grid-3">
+          <div class="info-tile">
+            <div class="info-tile-title">Password Protected</div>
+            <p>Access is locked by <code>SLACKARR_WEB_PASSWORD</code> with HttpOnly SameSite session cookies.</p>
+          </div>
+          <div class="info-tile">
+            <div class="info-tile-title">Write-Only Tokens</div>
+            <p>Slack <code>xoxc</code> and <code>xoxd</code> values are AES-GCM encrypted on disk and never sent back to the browser.</p>
+          </div>
+          <div class="info-tile">
+            <div class="info-tile-title">Private Network Only</div>
+            <p>Designed for your home LAN or VPN (Tailscale / WireGuard). Avoid exposing port 8787 to the public internet.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL: ADD / REAUTH WORKSPACE -->
+  <div id="modal-add" class="backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="add-modal-title">Add Slack Workspace</h2>
+          <p class="subtitle">No extension required. Tokens are verified with Slack and saved encrypted locally.</p>
+        </div>
+        <button type="button" class="btn btn-sm" data-close="modal-add">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="guide-box">
+          <div class="guide-head">
+            <strong style="color: var(--fg);">Get tokens from Chrome</strong>
+            <button id="btn-copy-snippet" type="button" class="btn btn-sm">Copy Console Snippet</button>
+          </div>
+          <ol>
+            <li>Open <strong>app.slack.com</strong> in Chrome, sign in, and refresh the tab.</li>
+            <li>Open DevTools &rarr; <strong>Console</strong>, paste the snippet, and press Enter (copies <code>xoxc</code>).</li>
+            <li>Open DevTools &rarr; <strong>Application &rarr; Cookies</strong> &rarr; copy cookie <code>d</code> (<code>xoxd-...</code>) with <strong>Show URL-decoded unchecked</strong>.</li>
+            <li>Close the Slack tab when done — <strong>don't click Sign out</strong>, or Slack will expire the session.</li>
+          </ol>
+        </div>
+
+        <form id="form-add-ws">
+          <div class="field">
+            <label for="add-name">Workspace Name <span class="label-hint">(optional — auto-detected from Slack)</span></label>
+            <input id="add-name" type="text" placeholder="My company" />
+          </div>
+          <div class="field">
+            <label for="add-xoxc">Token (<code>xoxc-...</code>)</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="add-xoxc" type="password" class="mono-input" required placeholder="xoxc-..." autocomplete="off" />
+              <button type="button" class="btn btn-sm toggle-vis" data-target="add-xoxc">Show</button>
+            </div>
+            <div id="hint-xoxc" class="subtitle hidden" style="margin-top: 4px;"></div>
+          </div>
+          <div class="field">
+            <label for="add-xoxd">Cookie <code>d</code> (<code>xoxd-...</code>)</label>
+            <div style="display: flex; gap: 6px;">
+              <input id="add-xoxd" type="password" class="mono-input" required placeholder="xoxd-..." autocomplete="off" />
+              <button type="button" class="btn btn-sm toggle-vis" data-target="add-xoxd">Show</button>
+            </div>
+            <div id="hint-xoxd" class="subtitle hidden" style="margin-top: 4px;"></div>
+          </div>
+          <div id="add-error" class="form-error hidden"></div>
+          <div class="modal-foot">
+            <button type="button" class="btn" data-close="modal-add">Cancel</button>
+            <button id="btn-add-submit" type="submit" class="btn btn-primary">Verify &amp; Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SCHEDULE -->
+  <div id="modal-schedule" class="backdrop hidden">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="sched-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="sched-modal-title">Schedule</h2>
+          <p id="sched-tz-note" class="subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-sm" data-close="modal-schedule">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label>Quick Presets</label>
+          <div class="preset-row">
+            <button type="button" id="preset-weekdays" class="btn btn-sm">Mon–Fri</button>
+            <button type="button" id="preset-everyday" class="btn btn-sm">Every day</button>
+            <button type="button" id="preset-always" class="btn btn-sm">Always 24/7</button>
+          </div>
+        </div>
+
+        <div id="sched-custom-fields">
+          <div class="field">
+            <label>Active Days</label>
+            <div id="sched-days" class="days-grid"></div>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="sched-start">Start Time</label>
+              <input id="sched-start" type="time" value="09:00" class="tabular" />
+            </div>
+            <div class="field">
+              <label for="sched-end">End Time</label>
+              <input id="sched-end" type="time" value="17:00" class="tabular" />
+            </div>
+          </div>
+        </div>
+
+        <div id="sched-always-banner" class="guide-box hidden" style="margin-bottom: 0;">
+          This workspace will stay green <strong style="color: var(--fg);">24/7</strong> whenever the daemon is running and not paused.
+        </div>
+
+        <div id="sched-manual-banner" class="guide-box hidden" style="margin-bottom: 12px;">
+          Currently <strong style="color: var(--fg);">Manual only (off)</strong> — it will only stay green when you use <strong>Stay Online</strong>. Pick days &amp; times below to set a schedule.
+        </div>
+
+        <div id="sched-error" class="form-error hidden"></div>
+        <div class="modal-foot" style="justify-content: space-between;">
+          <button type="button" id="btn-remove-sched" class="btn btn-sm btn-ghost-danger hidden">Remove Schedule</button>
+          <div style="display: flex; gap: 8px; margin-left: auto;">
+            <button type="button" class="btn" data-close="modal-schedule">Cancel</button>
+            <button type="button" id="btn-save-sched" class="btn btn-primary">Save Schedule</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: STAY ONLINE -->
+  <div id="modal-keep" class="backdrop hidden">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="keep-modal-title">
+      <div class="modal-head">
+        <h2 id="keep-modal-title">Stay Online Override</h2>
+        <button type="button" class="btn btn-sm" data-close="modal-keep">Close</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin: 0 0 14px; font-size: 12px; color: var(--muted);">
+          Temporarily override the schedule or pause state to stay green right now.
+        </p>
+        <div class="preset-row-4">
+          <button type="button" class="btn btn-sm keep-preset" data-hours="1">1h</button>
+          <button type="button" class="btn btn-sm keep-preset" data-hours="2">2h</button>
+          <button type="button" class="btn btn-sm keep-preset" data-hours="4">4h</button>
+          <button type="button" class="btn btn-sm keep-preset" data-hours="8">8h</button>
+        </div>
+        <div class="slider-row">
+          <input id="keep-slider" type="range" min="1" max="10" value="2" />
+          <span id="keep-readout" class="tabular" style="font-weight: 600; min-width: 64px; text-align: right;">2 hours</span>
+        </div>
+        <div class="modal-foot" style="justify-content: space-between;">
+          <button type="button" id="btn-clear-keep" class="btn btn-sm btn-ghost-danger hidden">Cancel Stay Online</button>
+          <div style="display: flex; gap: 8px; margin-left: auto;">
+            <button type="button" class="btn" data-close="modal-keep">Cancel</button>
+            <button type="button" id="btn-save-keep" class="btn btn-primary">Confirm</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DELETE -->
+  <div id="modal-delete" class="backdrop hidden">
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>Remove workspace?</h2>
+        <button type="button" class="btn btn-sm" data-close="modal-delete">Close</button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-msg" style="margin: 0; font-size: 13px; color: var(--muted);"></p>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close="modal-delete">Cancel</button>
+          <button type="button" id="btn-confirm-delete" class="btn btn-danger">Remove</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DAYS = [
+      { id: 'monday', short: 'Mon' },
+      { id: 'tuesday', short: 'Tue' },
+      { id: 'wednesday', short: 'Wed' },
+      { id: 'thursday', short: 'Thu' },
+      { id: 'friday', short: 'Fri' },
+      { id: 'saturday', short: 'Sat' },
+      { id: 'sunday', short: 'Sun' },
+    ];
+
+    const app = {
+      state: null,
+      logs: [],
+      activeTab: 'workspaces',
+      pollTimer: null,
+      schedTeam: null,
+      schedDraft: { alwaysOn: false, days: new Set() },
+      keepTeam: null,
+      deleteTeam: null,
+    };
+
+    function escapeHTML(str) {
+      return String(str ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    async function api(method, url, body) {
+      const opts = {
+        method,
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'slackarr' },
+      };
+      if (body !== undefined) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(url, opts);
+      let data = {};
+      try { data = await res.json(); } catch {}
+      if (res.status === 401 && !url.includes('/api/auth/')) {
+        stopPolling();
+        showScreen('login');
+        throw new Error('Session expired — please sign in again');
+      }
+      if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    function showScreen(name) {
+      document.getElementById('screen-setup').classList.toggle('hidden', name !== 'setup');
+      document.getElementById('screen-login').classList.toggle('hidden', name !== 'login');
+      document.getElementById('screen-app').classList.toggle('hidden', name !== 'app');
+      if (name === 'login') {
+        setTimeout(() => document.getElementById('login-password').focus(), 20);
+      }
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      el.classList.toggle('toast-error', isError);
+      el.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => el.classList.add('hidden'), 4000);
+    }
+
+    function formatLastActivity(ts) {
+      if (!ts) return '';
+      const d = new Date(ts * 1000);
+      if (isNaN(d.getTime())) return '';
+      return 'last active ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function renderState() {
+      const st = app.state;
+      if (!st) return;
+
+      const dot = document.getElementById('header-dot');
+      const pill = document.getElementById('daemon-badge');
+      const settingsStatus = document.getElementById('settings-daemon-status');
+
+      if (st.daemon_running) {
+        dot.className = 'dot dot-lg dot-success';
+        pill.className = 'badge badge-success';
+        pill.textContent = 'Daemon running';
+        settingsStatus.textContent = st.daemon_pid ? `Running (PID ${st.daemon_pid})` : 'Running';
+        settingsStatus.style.color = 'var(--success)';
+      } else {
+        dot.className = 'dot dot-lg dot-error';
+        pill.className = 'badge badge-error';
+        pill.textContent = 'Daemon stopped';
+        settingsStatus.textContent = 'Not running';
+        settingsStatus.style.color = 'var(--error)';
+      }
+
+      const list = st.workspaces || [];
+      document.getElementById('tab-ws-count').textContent = `(${list.length})`;
+      document.getElementById('header-meta').textContent =
+        `${st.connected_count} of ${list.length} connected · ${st.timezone} · ${st.server_time}`;
+
+      const tzInput = document.getElementById('tz-input');
+      if (document.activeElement !== tzInput) {
+        tzInput.value = st.timezone || '';
+      }
+
+      const container = document.getElementById('view-workspaces');
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="card empty-state">
+            <h3>No Slack workspaces configured yet</h3>
+            <p>Add your first workspace by pasting your Chrome Slack tokens. Everything stays encrypted on your machine.</p>
+            <button type="button" class="btn btn-primary" data-action="add">+ Add Workspace</button>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(ws => {
+        const tone = ws.badge_tone || 'muted';
+        const dotCls = tone === 'success' ? 'dot-success' : tone === 'error' ? 'dot-error' : tone === 'warning' ? 'dot-warning' : tone === 'info' ? 'dot-info' : 'dot-muted';
+        const badgeCls = `badge-${tone}`;
+        const u = ws.user_info || {};
+        const userLabel = [u.real_name || u.display_name || u.name, u.email ? `(${u.email})` : ''].filter(Boolean).join(' ');
+        const presenceParts = [];
+        if (ws.presence === 'active' || ws.presence === 'away') {
+          presenceParts.push(`Slack: ${ws.presence}`);
+        }
+        if (ws.connection_count > 0) {
+          presenceParts.push(`${ws.connection_count} conn`);
+        }
+        const last = formatLastActivity(ws.last_activity);
+        if (last) presenceParts.push(last);
+
+        return `
+          <article class="card">
+            <div class="ws-top">
+              <div class="ws-identity">
+                <div class="ws-name-row">
+                  <span class="dot ${dotCls}"></span>
+                  <h3>${escapeHTML(ws.name)}</h3>
+                  <span class="badge ${badgeCls}">${escapeHTML(ws.badge)}</span>
+                </div>
+                ${userLabel ? `<p class="ws-user">${escapeHTML(userLabel)}</p>` : ''}
+              </div>
+              <div class="ws-actions">
+                ${ws.token_invalid ? `
+                  <button type="button" class="btn btn-sm btn-primary" data-action="reauth" data-team="${escapeHTML(ws.team_id)}">Re-authenticate</button>
+                ` : `
+                  ${ws.manual_only ? '' : `<button type="button" class="btn btn-sm" data-action="pause" data-team="${escapeHTML(ws.team_id)}">${ws.paused ? 'Resume' : 'Pause'}</button>`}
+                  <button type="button" class="btn btn-sm ${ws.manual_only && !ws.keep_online_active ? 'btn-primary' : ''}" data-action="keep" data-team="${escapeHTML(ws.team_id)}">${ws.keep_online_active ? 'Change Override' : 'Stay Online'}</button>
+                  ${ws.keep_online_active ? `<button type="button" class="btn btn-sm btn-ghost-danger" data-action="cancel-keep" data-team="${escapeHTML(ws.team_id)}">Cancel Stay Online</button>` : ''}
+                `}
+                <button type="button" class="btn btn-sm" data-action="schedule" data-team="${escapeHTML(ws.team_id)}">Schedule</button>
+                <button type="button" class="btn btn-sm btn-ghost-danger" data-action="delete" data-team="${escapeHTML(ws.team_id)}">Remove</button>
+              </div>
+            </div>
+            ${ws.token_invalid ? `<div class="ws-alert">${escapeHTML(ws.status_text)}</div>` : ''}
+            <div class="ws-meta">
+              <div class="ws-meta-left">
+                <span><strong>Status:</strong> ${escapeHTML(ws.status_text)}</span>
+                <span><strong>Schedule:</strong> ${escapeHTML(ws.schedule_label)}</span>
+              </div>
+              ${presenceParts.length ? `<div class="tabular">${escapeHTML(presenceParts.join(' · '))}</div>` : ''}
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function renderLogs() {
+      const box = document.getElementById('log-box');
+      const filter = document.getElementById('log-filter').value;
+      const lines = (app.logs || []).filter(line => {
+        if (filter === 'all') return true;
+        return /error|fail|expired|invalid|warn|rejected/i.test(line);
+      });
+      if (lines.length === 0) {
+        box.textContent = filter === 'all' ? 'No daemon log entries yet.' : 'No warnings or errors in recent logs.';
+        return;
+      }
+      box.innerHTML = lines.map(line => {
+        const cls = /error|fail|expired|invalid|rejected/i.test(line)
+          ? 'log-line-err'
+          : /warn|retry|reconnect/i.test(line) ? 'log-line-warn' : 'log-line';
+        return `<div class="${cls}">${escapeHTML(line)}</div>`;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadState(forceRefresh = false) {
+      const url = forceRefresh ? '/api/state?refresh=1' : '/api/state';
+      app.state = await api('GET', url);
+      renderState();
+    }
+
+    async function loadLogs() {
+      const data = await api('GET', '/api/logs');
+      app.logs = data.lines || [];
+      renderLogs();
+    }
+
+    function startPolling() {
+      stopPolling();
+      app.pollTimer = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+          await loadState(false);
+          if (app.activeTab === 'logs') await loadLogs();
+        } catch {}
+      }, 10000);
+    }
+
+    function stopPolling() {
+      if (app.pollTimer) {
+        clearInterval(app.pollTimer);
+        app.pollTimer = null;
+      }
+    }
+
+    function findWorkspace(teamId) {
+      return (app.state?.workspaces || []).find(w => w.team_id === teamId);
+    }
+
+    function openAddModal(teamId = '') {
+      const ws = teamId ? findWorkspace(teamId) : null;
+      document.getElementById('add-modal-title').textContent = ws ? `Re-authenticate ${ws.name}` : 'Add Slack Workspace';
+      document.getElementById('add-name').value = ws ? ws.name : '';
+      document.getElementById('add-xoxc').value = '';
+      document.getElementById('add-xoxd').value = '';
+      document.getElementById('add-error').classList.add('hidden');
+      document.getElementById('modal-add').classList.remove('hidden');
+      document.getElementById('add-xoxc').focus();
+    }
+
+    function openScheduleModal(teamId) {
+      const ws = findWorkspace(teamId);
+      if (!ws) return;
+      app.schedTeam = teamId;
+      document.getElementById('sched-modal-title').textContent = `Schedule — ${ws.name}`;
+      document.getElementById('sched-tz-note').textContent = `Timezone: ${app.state?.timezone || 'UTC'}`;
+      document.getElementById('sched-error').classList.add('hidden');
+
+      const sc = ws.schedule;
+      const manualOnly = !!(sc && sc.manual_only);
+      const alwaysOn = !manualOnly && (!sc || (!sc.active_days?.length && !sc.start_time && !sc.end_time));
+      app.schedDraft = {
+        alwaysOn,
+        wasManual: manualOnly,
+        days: new Set(sc?.active_days?.length ? sc.active_days : ['monday','tuesday','wednesday','thursday','friday']),
+      };
+      document.getElementById('sched-start').value = sc?.start_time || '09:00';
+      document.getElementById('sched-end').value = sc?.end_time || '17:00';
+      document.getElementById('btn-remove-sched').classList.toggle('hidden', manualOnly);
+      document.getElementById('sched-manual-banner').classList.toggle('hidden', !manualOnly);
+      renderScheduleModal();
+      document.getElementById('modal-schedule').classList.remove('hidden');
+    }
+
+    function renderScheduleModal() {
+      const always = app.schedDraft.alwaysOn;
+      const days = app.schedDraft.days;
+      const isWeekdays = !always && days.size === 5 && ['monday','tuesday','wednesday','thursday','friday'].every(d => days.has(d));
+      const isEveryday = !always && days.size === 7;
+      document.getElementById('preset-weekdays').classList.toggle('btn-primary', isWeekdays);
+      document.getElementById('preset-everyday').classList.toggle('btn-primary', isEveryday);
+      document.getElementById('preset-always').classList.toggle('btn-primary', always);
+
+      document.getElementById('sched-custom-fields').classList.toggle('hidden', always);
+      document.getElementById('sched-always-banner').classList.toggle('hidden', !always);
+      const container = document.getElementById('sched-days');
+      container.innerHTML = DAYS.map(d => {
+        const active = days.has(d.id);
+        return `<button type="button" class="day-pill ${active ? 'active' : ''}" data-day="${d.id}">${d.short}</button>`;
+      }).join('');
+    }
+
+    function openKeepModal(teamId) {
+      const ws = findWorkspace(teamId);
+      if (!ws) return;
+      app.keepTeam = teamId;
+      document.getElementById('keep-modal-title').textContent = `Stay Online — ${ws.name}`;
+      document.getElementById('keep-slider').value = 2;
+      document.getElementById('keep-readout').textContent = '2 hours';
+      document.getElementById('btn-clear-keep').classList.toggle('hidden', !ws.keep_online_active);
+      document.getElementById('modal-keep').classList.remove('hidden');
+    }
+
+    function openDeleteModal(teamId) {
+      const ws = findWorkspace(teamId);
+      if (!ws) return;
+      app.deleteTeam = teamId;
+      document.getElementById('delete-msg').textContent = `Remove "${ws.name}" and delete its saved tokens from this server?`;
+      document.getElementById('modal-delete').classList.remove('hidden');
+    }
+
+    // Theme persistence
+    function initTheme() {
+      const saved = localStorage.getItem('slackarr-theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+      updateThemeBtn();
+    }
+
+    function updateThemeBtn() {
+      const cur = document.documentElement.getAttribute('data-theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = cur ? cur === 'dark' : prefersDark;
+      document.getElementById('btn-theme').textContent = isDark ? 'Light Mode' : 'Dark Mode';
+    }
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      const cur = document.documentElement.getAttribute('data-theme');
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const next = (cur ? cur === 'dark' : prefersDark) ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('slackarr-theme', next);
+      updateThemeBtn();
+    });
+
+    // Event Delegation for Workspace Cards
+    document.getElementById('view-workspaces').addEventListener('click', async e => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const action = btn.dataset.action;
+      const teamId = btn.dataset.team;
+      if (action === 'add') return openAddModal();
+      if (action === 'reauth') return openAddModal(teamId);
+      if (action === 'schedule') return openScheduleModal(teamId);
+      if (action === 'keep') return openKeepModal(teamId);
+      if (action === 'delete') return openDeleteModal(teamId);
+      if (action === 'cancel-keep') {
+        const ws = findWorkspace(teamId);
+        if (!ws) return;
+        btn.disabled = true;
+        try {
+          await api('POST', `/api/workspaces/${encodeURIComponent(teamId)}/keep-online`, { hours: 0 });
+          await loadState(false);
+          showToast(`Cancelled Stay Online for ${ws.name}`);
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+      if (action === 'pause') {
+        const ws = findWorkspace(teamId);
+        if (!ws) return;
+        btn.disabled = true;
+        try {
+          await api('POST', `/api/workspaces/${encodeURIComponent(teamId)}/pause`, { paused: !ws.paused });
+          await loadState(false);
+          showToast(ws.paused ? `Resumed ${ws.name}` : `Paused ${ws.name}`);
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    });
+
+    // Tabs
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', async () => {
+        app.activeTab = tab.dataset.tab;
+        document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+        ['workspaces', 'logs', 'settings'].forEach(name => {
+          document.getElementById(`view-${name}`).classList.toggle('hidden', name !== app.activeTab);
+        });
+        if (app.activeTab === 'logs') {
+          try { await loadLogs(); } catch (err) { showToast(err.message, true); }
+        }
+      });
+    });
+
+    // Modal close buttons + Escape key
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.addEventListener('click', () => document.getElementById(btn.dataset.close).classList.add('hidden'));
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        ['modal-add', 'modal-schedule', 'modal-keep', 'modal-delete'].forEach(id => {
+          document.getElementById(id).classList.add('hidden');
+        });
+      }
+    });
+
+    // Login & Logout
+    document.getElementById('form-login').addEventListener('submit', async e => {
+      e.preventDefault();
+      const errEl = document.getElementById('login-error');
+      const btn = document.getElementById('btn-login-submit');
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        await api('POST', '/api/auth/login', { password: document.getElementById('login-password').value });
+        document.getElementById('login-password').value = '';
+        await loadState(true);
+        showScreen('app');
+        startPolling();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('btn-logout').addEventListener('click', async () => {
+      stopPolling();
+      try { await api('POST', '/api/auth/logout'); } catch {}
+      showScreen('login');
+    });
+
+    // Header buttons
+    document.getElementById('btn-add-ws').addEventListener('click', () => openAddModal());
+    document.getElementById('btn-refresh').addEventListener('click', async () => {
+      try {
+        await loadState(true);
+        showToast('Refreshed status from Slack & daemon');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    document.getElementById('toast-close').addEventListener('click', () => document.getElementById('toast').classList.add('hidden'));
+
+    // Copy Chrome snippet
+    document.getElementById('btn-copy-snippet').addEventListener('click', async () => {
+      const snippet = app.state?.chrome_snippet || '';
+      if (!snippet) return;
+      try {
+        await navigator.clipboard.writeText(snippet);
+        showToast('Chrome console snippet copied to clipboard');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = snippet;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Chrome console snippet copied');
+      }
+    });
+
+    // Show/Hide toggles and live prefix hints for token inputs
+    function updateTokenHints() {
+      const c = document.getElementById('add-xoxc').value.trim().replace(/^["'`]|["'`]$/g, '');
+      const d = document.getElementById('add-xoxd').value.trim().replace(/^["'`]|["'`]$/g, '');
+      const hc = document.getElementById('hint-xoxc');
+      const hd = document.getElementById('hint-xoxd');
+
+      if (!c) {
+        hc.classList.add('hidden');
+      } else if (c.startsWith('xoxd-')) {
+        hc.textContent = 'This looks like Cookie d (xoxd-) — paste it in the Cookie d box instead.';
+        hc.style.color = 'var(--warning)';
+        hc.classList.remove('hidden');
+      } else {
+        const matches = c.match(/xoxc-/g);
+        if (!matches) {
+          hc.textContent = 'Expected a token starting with xoxc-.';
+          hc.style.color = 'var(--warning)';
+          hc.classList.remove('hidden');
+        } else if (matches.length > 1) {
+          hc.textContent = `Detected ${matches.length} xoxc tokens — all matching workspaces will be imported.`;
+          hc.style.color = 'var(--muted)';
+          hc.classList.remove('hidden');
+        } else {
+          hc.classList.add('hidden');
+        }
+      }
+
+      const dClean = d.replace(/^cookie:\s*/i, '').replace(/^d=/, '');
+      if (!dClean) {
+        hd.classList.add('hidden');
+      } else if (dClean.startsWith('xoxc-')) {
+        hd.textContent = 'This looks like an xoxc token — paste it in the Token box instead.';
+        hd.style.color = 'var(--warning)';
+        hd.classList.remove('hidden');
+      } else if (!dClean.startsWith('xoxd-')) {
+        hd.textContent = 'Expected cookie d starting with xoxd-.';
+        hd.style.color = 'var(--warning)';
+        hd.classList.remove('hidden');
+      } else if (!dClean.includes('%') && /[+/=]/.test(dClean)) {
+        hd.textContent = 'Looks URL-decoded — slackarr will auto-encode it if needed.';
+        hd.style.color = 'var(--muted)';
+        hd.classList.remove('hidden');
+      } else {
+        hd.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('add-xoxc').addEventListener('input', updateTokenHints);
+    document.getElementById('add-xoxd').addEventListener('input', updateTokenHints);
+
+    document.querySelectorAll('.toggle-vis').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const input = document.getElementById(btn.dataset.target);
+        const reveal = input.type === 'password';
+        input.type = reveal ? 'text' : 'password';
+        btn.textContent = reveal ? 'Hide' : 'Show';
+      });
+    });
+
+    // Add / Reauth form
+    document.getElementById('form-add-ws').addEventListener('submit', async e => {
+      e.preventDefault();
+      const errEl = document.getElementById('add-error');
+      const btn = document.getElementById('btn-add-submit');
+      errEl.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Verifying with Slack...';
+      try {
+        const res = await api('POST', '/api/workspaces', {
+          name: document.getElementById('add-name').value.trim(),
+          xoxc: document.getElementById('add-xoxc').value.trim(),
+          xoxd: document.getElementById('add-xoxd').value.trim(),
+        });
+        document.getElementById('modal-add').classList.add('hidden');
+        ['add-xoxc', 'add-xoxd'].forEach(id => {
+          const el = document.getElementById(id);
+          el.type = 'password';
+          el.value = '';
+        });
+        document.querySelectorAll('.toggle-vis').forEach(b => { b.textContent = 'Show'; });
+        updateTokenHints();
+        await loadState(true);
+        if (res.count > 1) {
+          showToast(`Imported ${res.count} workspaces`);
+        } else if (res.added) {
+          showToast(`Added ${res.name}`);
+          openScheduleModal(res.team_id);
+        } else {
+          showToast(`Refreshed tokens for ${res.name}`);
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Verify & Save';
+      }
+    });
+
+    // Schedule modal controls
+    document.getElementById('sched-days').addEventListener('click', e => {
+      const pill = e.target.closest('button[data-day]');
+      if (!pill) return;
+      const id = pill.dataset.day;
+      app.schedDraft.alwaysOn = false;
+      if (app.schedDraft.days.has(id)) app.schedDraft.days.delete(id);
+      else app.schedDraft.days.add(id);
+      renderScheduleModal();
+    });
+    document.getElementById('preset-weekdays').addEventListener('click', () => {
+      app.schedDraft.alwaysOn = false;
+      app.schedDraft.days = new Set(['monday','tuesday','wednesday','thursday','friday']);
+      renderScheduleModal();
+    });
+    document.getElementById('preset-everyday').addEventListener('click', () => {
+      app.schedDraft.alwaysOn = false;
+      app.schedDraft.days = new Set(DAYS.map(d => d.id));
+      renderScheduleModal();
+    });
+    document.getElementById('preset-always').addEventListener('click', () => {
+      app.schedDraft.alwaysOn = true;
+      renderScheduleModal();
+    });
+    document.getElementById('btn-save-sched').addEventListener('click', async () => {
+      const errEl = document.getElementById('sched-error');
+      errEl.classList.add('hidden');
+      try {
+        await api('POST', `/api/workspaces/${encodeURIComponent(app.schedTeam)}/schedule`, {
+          always_on: app.schedDraft.alwaysOn,
+          active_days: Array.from(app.schedDraft.days),
+          start_time: document.getElementById('sched-start').value,
+          end_time: document.getElementById('sched-end').value,
+        });
+        document.getElementById('modal-schedule').classList.add('hidden');
+        await loadState(false);
+        showToast(app.schedDraft.alwaysOn ? 'Set to Always on (24/7)' : 'Schedule saved');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+    document.getElementById('btn-remove-sched').addEventListener('click', async () => {
+      const errEl = document.getElementById('sched-error');
+      errEl.classList.add('hidden');
+      try {
+        await api('DELETE', `/api/workspaces/${encodeURIComponent(app.schedTeam)}/schedule`);
+        document.getElementById('modal-schedule').classList.add('hidden');
+        await loadState(false);
+        showToast('Schedule removed (manual only — off until you use Stay Online)');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+
+    // Stay Online modal controls
+    const keepSlider = document.getElementById('keep-slider');
+    const keepReadout = document.getElementById('keep-readout');
+    keepSlider.addEventListener('input', () => {
+      const h = Number(keepSlider.value);
+      keepReadout.textContent = h === 1 ? '1 hour' : `${h} hours`;
+    });
+    document.querySelectorAll('.keep-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const h = Number(btn.dataset.hours);
+        keepSlider.value = h;
+        keepReadout.textContent = h === 1 ? '1 hour' : `${h} hours`;
+      });
+    });
+    document.getElementById('btn-save-keep').addEventListener('click', async () => {
+      try {
+        const hours = Number(keepSlider.value);
+        await api('POST', `/api/workspaces/${encodeURIComponent(app.keepTeam)}/keep-online`, { hours });
+        document.getElementById('modal-keep').classList.add('hidden');
+        await loadState(false);
+        showToast(`Staying online for ${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+    document.getElementById('btn-clear-keep').addEventListener('click', async () => {
+      try {
+        await api('POST', `/api/workspaces/${encodeURIComponent(app.keepTeam)}/keep-online`, { hours: 0 });
+        document.getElementById('modal-keep').classList.add('hidden');
+        await loadState(false);
+        showToast('Cancelled Stay Online');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    // Delete confirm
+    document.getElementById('btn-confirm-delete').addEventListener('click', async () => {
+      try {
+        await api('DELETE', `/api/workspaces/${encodeURIComponent(app.deleteTeam)}`);
+        document.getElementById('modal-delete').classList.add('hidden');
+        await loadState(false);
+        showToast('Workspace removed');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    // Logs & Settings
+    document.getElementById('log-filter').addEventListener('change', renderLogs);
+    document.getElementById('btn-reload-logs').addEventListener('click', async () => {
+      try {
+        await loadLogs();
+        showToast('Logs refreshed');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById('form-tz').addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        await api('POST', '/api/settings/timezone', { timezone: document.getElementById('tz-input').value.trim() });
+        await loadState(false);
+        showToast('Timezone saved');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById('btn-daemon-reload').addEventListener('click', async () => {
+      try {
+        await api('POST', '/api/daemon/reload');
+        await loadState(false);
+        showToast('Reload signal sent to daemon');
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById('btn-pause-all').addEventListener('click', async () => {
+      try {
+        const res = await api('POST', '/api/workspaces/pause-all');
+        await loadState(false);
+        showToast(`Paused ${res.paused_count} workspace(s)`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    // Boot
+    (async function init() {
+      initTheme();
+      try {
+        const auth = await api('GET', '/api/auth/status');
+        if (!auth.configured) {
+          showScreen('setup');
+          return;
+        }
+        if (!auth.authenticated) {
+          showScreen('login');
+          return;
+        }
+        await loadState(true);
+        showScreen('app');
+        startPolling();
+      } catch (err) {
+        showScreen('login');
+      }
+    })();
+  </script>
+</body>
+</html>

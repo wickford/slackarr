@@ -1,0 +1,32 @@
+services:
+  slackarr:
+    image: ${SLACKARR_IMAGE:-ghcr.io/wickford/slackarr:latest}
+    platform: linux/amd64
+    container_name: slackarr
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${SLACKARR_WEB_PORT:-8787}:8787"
+    environment:
+      TZ: ${SLACKARR_TZ:-UTC}
+      TERM: xterm-256color
+      SLACKARR_WEB_ADDR: ${SLACKARR_WEB_ADDR:-:8787}
+      # Required to unlock the Web UI. Set in the NAS Compose editor or a local .env file.
+      SLACKARR_WEB_PASSWORD: ${SLACKARR_WEB_PASSWORD:-}
+    volumes:
+      - slackarr_data:/home/slackarr/.slackarr
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+volumes:
+  slackarr_data:
