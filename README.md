@@ -12,6 +12,8 @@ See [DOCKER.md](DOCKER.md) for the full Docker Compose setup. Set `SLACKARR_WEB_
 http://<your-nas-ip>:8787
 ```
 
+Includes a workspace dashboard, recurring schedules, one-click **Stay Online** overrides, and a Google Calendar-style **Calendar** tab to navigate weeks and click-and-drag **Keep Online** and **Keep Offline** blocks directly into the live daemon.
+
 ## Local Build & Usage
 
 ```bash

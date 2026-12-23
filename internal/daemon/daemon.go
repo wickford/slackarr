@@ -263,7 +263,7 @@ func RunForegroundContext(parent context.Context) error {
 	_ = writeStatus(true, sessions)
 
 	tick := time.NewTicker(5 * time.Second)
-	sched := time.NewTicker(60 * time.Second)
+	sched := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	defer sched.Stop()
 

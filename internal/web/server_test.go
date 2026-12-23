@@ -312,3 +312,109 @@ func TestNormalizeTokenInputsAndCookieFallback(t *testing.T) {
 		t.Fatalf("unexpected retry sequence: res=%+v seen=%v", res, seen)
 	}
 }
+
+func TestCalendarAPIAndStatusBadges(t *testing.T) {
+	srv, _, reloads, _ := newTestServer(t, Config{Addr: ":8787", Password: "secret-password", Version: "test"})
+	h := srv.Handler()
+
+	// Static calendar assets serve cleanly
+	for _, asset := range []string{"/calendar.css", "/calendar.js"} {
+		rec := doReq(t, h, "GET", asset, nil, nil, false)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s = %d (len %d)", asset, rec.Code, rec.Body.Len())
+		}
+	}
+
+	// Login and add workspace (server Now is 2026-06-10 10:00 UTC)
+	rec := doReq(t, h, "POST", "/api/auth/login", map[string]string{"password": "secret-password"}, nil, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login = %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+
+	rec = doReq(t, h, "POST", "/api/workspaces", map[string]string{
+		"name": "Acme",
+		"xoxc": "xoxc-token-1",
+		"xoxd": "xoxd-cookie-1",
+	}, cookies, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("add workspace = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Reject invalid calendar block
+	rec = doReq(t, h, "PUT", "/api/workspaces/T1/calendar", map[string]any{
+		"blocks": []map[string]string{
+			{"date": "2026-06-10", "start": "14:00", "end": "13:00", "type": "offline"},
+		},
+	}, cookies, true)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid range = %d, want 400", rec.Code)
+	}
+
+	// Save active offline block covering Now (2026-06-10 10:00 UTC) + future online block
+	beforeReloads := *reloads
+	rec = doReq(t, h, "PUT", "/api/workspaces/T1/calendar", map[string]any{
+		"blocks": []map[string]string{
+			{"id": "off-now", "date": "2026-06-10", "start": "09:30", "end": "11:00", "type": "offline", "note": "Dentist"},
+			{"id": "on-later", "date": "2026-06-11", "start": "09:00", "end": "17:00", "type": "online"},
+		},
+	}, cookies, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT calendar = %d: %s", rec.Code, rec.Body.String())
+	}
+	if *reloads != beforeReloads+1 {
+		t.Fatalf("expected daemon reload after PUT calendar, got %d -> %d", beforeReloads, *reloads)
+	}
+
+	// GET calendar returns saved blocks
+	rec = doReq(t, h, "GET", "/api/workspaces/T1/calendar", nil, cookies, false)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Dentist") {
+		t.Fatalf("GET calendar = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// GET /api/state reflects Calendar offline badge, status text, and server_date
+	rec = doReq(t, h, "GET", "/api/state", nil, cookies, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET state = %d: %s", rec.Code, rec.Body.String())
+	}
+	var st struct {
+		ServerDate    string         `json:"server_date"`
+		ServerMinutes int            `json:"server_minutes"`
+		Workspaces    []WorkspaceDTO `json:"workspaces"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if st.ServerDate != "2026-06-10" || st.ServerMinutes != 600 {
+		t.Fatalf("unexpected server clock: date=%q min=%d", st.ServerDate, st.ServerMinutes)
+	}
+	if len(st.Workspaces) != 1 {
+		t.Fatalf("workspaces = %d, want 1", len(st.Workspaces))
+	}
+	wsDTO := st.Workspaces[0]
+	if wsDTO.Badge != "Calendar offline" || wsDTO.BadgeTone != "offline" {
+		t.Fatalf("badge = %q/%q, want Calendar offline/offline", wsDTO.Badge, wsDTO.BadgeTone)
+	}
+	if !strings.Contains(wsDTO.StatusText, "Dentist") || wsDTO.UpcomingCalendarCount != 2 {
+		t.Fatalf("unexpected status/count: %q / %d", wsDTO.StatusText, wsDTO.UpcomingCalendarCount)
+	}
+
+	// Switch to active online calendar block over ManualOnly
+	rec = doReq(t, h, "DELETE", "/api/workspaces/T1/schedule", nil, cookies, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("DELETE schedule = %d", rec.Code)
+	}
+	rec = doReq(t, h, "PUT", "/api/workspaces/T1/calendar", map[string]any{
+		"blocks": []map[string]string{
+			{"id": "on-now", "date": "2026-06-10", "start": "09:00", "end": "17:00", "type": "online", "note": "Sprint"},
+		},
+	}, cookies, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT calendar online = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(t, h, "GET", "/api/state", nil, cookies, false)
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if st.Workspaces[0].Badge != "Calendar online" || !strings.Contains(st.Workspaces[0].StatusText, "Sprint") {
+		t.Fatalf("expected Calendar online + Sprint, got %q / %q", st.Workspaces[0].Badge, st.Workspaces[0].StatusText)
+	}
+}

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>slackarr</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/calendar.css" />
   <style>
     :root {
       color-scheme: light dark;
@@ -505,6 +506,7 @@
     input[type="text"],
     input[type="password"],
     input[type="time"],
+    input[type="date"],
     select {
       width: 100%;
       padding: 9px 11px;
@@ -521,6 +523,7 @@
     input[type="text"]:focus,
     input[type="password"]:focus,
     input[type="time"]:focus,
+    input[type="date"]:focus,
     select:focus {
       border-color: var(--primary);
     }
@@ -760,6 +763,7 @@
       <button type="button" class="tab active" data-tab="workspaces">
         Workspaces <span id="tab-ws-count" class="tabular" style="opacity: 0.7;">(0)</span>
       </button>
+      <button type="button" class="tab" data-tab="calendar">Calendar</button>
       <button type="button" class="tab" data-tab="logs">Logs</button>
       <button type="button" class="tab" data-tab="settings">Settings</button>
     </nav>
@@ -771,6 +775,9 @@
 
     <!-- WORKSPACES VIEW -->
     <section id="view-workspaces" class="stack"></section>
+
+    <!-- CALENDAR VIEW -->
+    <section id="view-calendar" class="hidden"></section>
 
     <!-- LOGS VIEW -->
     <section id="view-logs" class="hidden">
@@ -1015,6 +1022,69 @@
     </div>
   </div>
 
+  <!-- MODAL: CALENDAR BLOCK -->
+  <div id="modal-cal-block" class="backdrop hidden">
+    <div class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="cal-modal-title">
+      <div class="modal-head">
+        <h2 id="cal-modal-title">Edit Calendar Block</h2>
+        <button type="button" class="btn btn-sm" data-close="modal-cal-block">Close</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-cal-block">
+          <div class="field">
+            <label>Block Type</label>
+            <div class="cal-modal-type-row">
+              <button type="button" id="cal-type-online" class="cal-type-card">
+                <span class="cal-swatch cal-swatch-online"></span>
+                Keep Online
+              </button>
+              <button type="button" id="cal-type-offline" class="cal-type-card">
+                <span class="cal-swatch cal-swatch-offline"></span>
+                Keep Offline
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cal-block-date">Date</label>
+            <input id="cal-block-date" type="date" required class="tabular" />
+          </div>
+
+          <div class="field">
+            <div class="cal-time-row-head">
+              <label>Time Window</label>
+              <button type="button" id="cal-block-allday" class="cal-link-btn">Set All Day</button>
+            </div>
+            <div class="grid-2">
+              <div>
+                <select id="cal-block-start" class="tabular" aria-label="Start time"></select>
+              </div>
+              <div>
+                <select id="cal-block-end" class="tabular" aria-label="End time"></select>
+              </div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="cal-block-note">Note <span class="label-hint">(optional)</span></label>
+            <input id="cal-block-note" type="text" maxlength="120" placeholder="e.g. Lunch break, PTO, Late deploy" />
+          </div>
+
+          <div id="cal-block-error" class="form-error hidden"></div>
+
+          <div class="modal-foot" style="justify-content: space-between;">
+            <button type="button" id="cal-block-delete" class="btn btn-sm btn-ghost-danger hidden">Delete</button>
+            <div style="display: flex; gap: 8px; margin-left: auto;">
+              <button type="button" class="btn" data-close="modal-cal-block">Cancel</button>
+              <button type="submit" class="btn btn-primary">Save Block</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/calendar.js"></script>
   <script>
     const DAYS = [
       { id: 'monday', short: 'Mon' },
@@ -1132,12 +1202,18 @@
             <p>Add your first workspace by pasting your Chrome Slack tokens. Everything stays encrypted on your machine.</p>
             <button type="button" class="btn btn-primary" data-action="add">+ Add Workspace</button>
           </div>`;
+        if (window._calendar) window._calendar.onStateUpdate(st);
         return;
       }
 
       container.innerHTML = list.map(ws => {
         const tone = ws.badge_tone || 'muted';
-        const dotCls = tone === 'success' ? 'dot-success' : tone === 'error' ? 'dot-error' : tone === 'warning' ? 'dot-warning' : tone === 'info' ? 'dot-info' : 'dot-muted';
+        const dotCls = tone === 'success' ? 'dot-success'
+          : tone === 'error' ? 'dot-error'
+          : tone === 'offline' ? 'dot-offline'
+          : tone === 'warning' ? 'dot-warning'
+          : tone === 'info' ? 'dot-info'
+          : 'dot-muted';
         const badgeCls = `badge-${tone}`;
         const u = ws.user_info || {};
         const userLabel = [u.real_name || u.display_name || u.name, u.email ? `(${u.email})` : ''].filter(Boolean).join(' ');
@@ -1150,6 +1226,12 @@
         }
         const last = formatLastActivity(ws.last_activity);
         if (last) presenceParts.push(last);
+        const upcomingCal = ws.upcoming_calendar_count || 0;
+        const hasCalendar = Array.isArray(ws.calendar) && ws.calendar.length > 0;
+        const showPause = !ws.manual_only || hasCalendar;
+        const scheduleSummary = upcomingCal > 0
+          ? `${ws.schedule_label} · ${upcomingCal} calendar ${upcomingCal === 1 ? 'block' : 'blocks'}`
+          : ws.schedule_label;
 
         return `
           <article class="card">
@@ -1166,10 +1248,11 @@
                 ${ws.token_invalid ? `
                   <button type="button" class="btn btn-sm btn-primary" data-action="reauth" data-team="${escapeHTML(ws.team_id)}">Re-authenticate</button>
                 ` : `
-                  ${ws.manual_only ? '' : `<button type="button" class="btn btn-sm" data-action="pause" data-team="${escapeHTML(ws.team_id)}">${ws.paused ? 'Resume' : 'Pause'}</button>`}
-                  <button type="button" class="btn btn-sm ${ws.manual_only && !ws.keep_online_active ? 'btn-primary' : ''}" data-action="keep" data-team="${escapeHTML(ws.team_id)}">${ws.keep_online_active ? 'Change Override' : 'Stay Online'}</button>
+                  ${showPause ? `<button type="button" class="btn btn-sm" data-action="pause" data-team="${escapeHTML(ws.team_id)}">${ws.paused ? 'Resume' : 'Pause'}</button>` : ''}
+                  <button type="button" class="btn btn-sm ${ws.manual_only && !ws.keep_online_active && !upcomingCal ? 'btn-primary' : ''}" data-action="keep" data-team="${escapeHTML(ws.team_id)}">${ws.keep_online_active ? 'Change Override' : 'Stay Online'}</button>
                   ${ws.keep_online_active ? `<button type="button" class="btn btn-sm btn-ghost-danger" data-action="cancel-keep" data-team="${escapeHTML(ws.team_id)}">Cancel Stay Online</button>` : ''}
                 `}
+                <button type="button" class="btn btn-sm" data-action="calendar" data-team="${escapeHTML(ws.team_id)}">${upcomingCal > 0 ? `Calendar (${upcomingCal})` : 'Calendar'}</button>
                 <button type="button" class="btn btn-sm" data-action="schedule" data-team="${escapeHTML(ws.team_id)}">Schedule</button>
                 <button type="button" class="btn btn-sm btn-ghost-danger" data-action="delete" data-team="${escapeHTML(ws.team_id)}">Remove</button>
               </div>
@@ -1178,12 +1261,14 @@
             <div class="ws-meta">
               <div class="ws-meta-left">
                 <span><strong>Status:</strong> ${escapeHTML(ws.status_text)}</span>
-                <span><strong>Schedule:</strong> ${escapeHTML(ws.schedule_label)}</span>
+                <span><strong>Schedule:</strong> ${escapeHTML(scheduleSummary)}</span>
               </div>
               ${presenceParts.length ? `<div class="tabular">${escapeHTML(presenceParts.join(' · '))}</div>` : ''}
             </div>
           </article>`;
       }).join('');
+
+      if (window._calendar) window._calendar.onStateUpdate(st);
     }
 
     function renderLogs() {
@@ -1222,6 +1307,7 @@
       stopPolling();
       app.pollTimer = setInterval(async () => {
         if (document.hidden) return;
+        if (window._calendar && window._calendar.isBusy()) return;
         try {
           await loadState(false);
           if (app.activeTab === 'logs') await loadLogs();
@@ -1346,6 +1432,10 @@
       if (action === 'add') return openAddModal();
       if (action === 'reauth') return openAddModal(teamId);
       if (action === 'schedule') return openScheduleModal(teamId);
+      if (action === 'calendar') {
+        if (window._calendar) window._calendar.selectWorkspace(teamId);
+        return switchTab('calendar');
+      }
       if (action === 'keep') return openKeepModal(teamId);
       if (action === 'delete') return openDeleteModal(teamId);
       if (action === 'cancel-keep') {
@@ -1380,17 +1470,23 @@
     });
 
     // Tabs
-    document.querySelectorAll('.tab').forEach(tab => {
-      tab.addEventListener('click', async () => {
-        app.activeTab = tab.dataset.tab;
-        document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
-        ['workspaces', 'logs', 'settings'].forEach(name => {
-          document.getElementById(`view-${name}`).classList.toggle('hidden', name !== app.activeTab);
-        });
-        if (app.activeTab === 'logs') {
-          try { await loadLogs(); } catch (err) { showToast(err.message, true); }
-        }
+    async function switchTab(tabName) {
+      app.activeTab = tabName;
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
+      document.getElementById('screen-app').classList.toggle('shell-wide', tabName === 'calendar');
+      ['workspaces', 'calendar', 'logs', 'settings'].forEach(name => {
+        document.getElementById(`view-${name}`).classList.toggle('hidden', name !== tabName);
       });
+      if (tabName === 'calendar' && window._calendar) {
+        window._calendar.onTabOpened();
+      }
+      if (tabName === 'logs') {
+        try { await loadLogs(); } catch (err) { showToast(err.message, true); }
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => switchTab(tab.dataset.tab));
     });
 
     // Modal close buttons + Escape key
@@ -1399,10 +1495,19 @@
     });
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
-        ['modal-add', 'modal-schedule', 'modal-keep', 'modal-delete'].forEach(id => {
+        ['modal-add', 'modal-schedule', 'modal-keep', 'modal-delete', 'modal-cal-block'].forEach(id => {
           document.getElementById(id).classList.add('hidden');
         });
       }
+    });
+
+    window._calendar = new window.SlackarrCalendar({
+      api,
+      getState: () => app.state,
+      refreshState: loadState,
+      showToast,
+      openScheduleModal,
+      openAddModal,
     });
 
     // Login & Logout

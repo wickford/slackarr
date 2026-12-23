@@ -49,11 +49,12 @@ type Workspace struct {
 	Domain          string           `json:"domain,omitempty"`
 	TokenInvalid    bool             `json:"token_invalid,omitempty"`
 	TokenInvalidAt  string           `json:"token_invalid_at,omitempty"`
-	UserInfo        *UserInfo        `json:"user_info,omitempty"`
-	Schedule        *schedule.Window `json:"schedule,omitempty"`
-	KeepOnlineUntil string           `json:"keep_online_until,omitempty"`
-	AddedAt         string           `json:"added_at,omitempty"`
-	UpdatedAt       string           `json:"updated_at,omitempty"`
+	UserInfo        *UserInfo                `json:"user_info,omitempty"`
+	Schedule        *schedule.Window         `json:"schedule,omitempty"`
+	Calendar        []schedule.CalendarBlock `json:"calendar,omitempty"`
+	KeepOnlineUntil string                   `json:"keep_online_until,omitempty"`
+	AddedAt         string                   `json:"added_at,omitempty"`
+	UpdatedAt       string                   `json:"updated_at,omitempty"`
 }
 
 type workspaceFile struct {
@@ -145,6 +146,9 @@ func (s *Store) saveWorkspace(ws Workspace) error {
 			}
 			if ws.Schedule == nil {
 				ws.Schedule = existing.Schedule
+			}
+			if len(ws.Calendar) == 0 {
+				ws.Calendar = existing.Calendar
 			}
 			if ws.KeepOnlineUntil == "" {
 				ws.KeepOnlineUntil = existing.KeepOnlineUntil
@@ -248,7 +252,7 @@ func (ws Workspace) Eligible(now time.Time, tz string) bool {
 	if ws.Paused {
 		return false
 	}
-	return schedule.InWindow(ws.Schedule, now, tz)
+	return schedule.InWindowWithCalendar(ws.Schedule, ws.Calendar, now, tz)
 }
 
 func (s *Store) MarkTokenInvalid(teamID string) error {

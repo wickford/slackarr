@@ -31,7 +31,7 @@ import (
 	"github.com/wickford/slackarr/internal/store"
 )
 
-//go:embed static/index.html static/favicon.svg
+//go:embed static/index.html static/favicon.svg static/calendar.css static/calendar.js
 var staticFS embed.FS
 
 const (
@@ -39,7 +39,7 @@ const (
 	sessionCookie  = "slackarr_session"
 	sessionTTL     = 7 * 24 * time.Hour
 	presenceTTL    = 30 * time.Second
-	maxRequestBody = 64 << 10
+	maxRequestBody = 256 << 10
 	maxLogBytes    = 128 << 10
 	maxLogLines    = 250
 )
@@ -186,6 +186,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /", s.handleIndex)
 	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
 	mux.HandleFunc("GET /favicon.ico", s.handleFavicon)
+	mux.HandleFunc("GET /calendar.css", s.handleStaticAsset("static/calendar.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /calendar.js", s.handleStaticAsset("static/calendar.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -196,6 +198,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workspaces/{teamID}/pause", s.requireAuth(s.handlePauseWorkspace))
 	mux.HandleFunc("POST /api/workspaces/{teamID}/schedule", s.requireAuth(s.handleScheduleWorkspace))
 	mux.HandleFunc("DELETE /api/workspaces/{teamID}/schedule", s.requireAuth(s.handleRemoveScheduleWorkspace))
+	mux.HandleFunc("GET /api/workspaces/{teamID}/calendar", s.requireAuth(s.handleGetCalendar))
+	mux.HandleFunc("PUT /api/workspaces/{teamID}/calendar", s.requireAuth(s.handleSaveCalendar))
 	mux.HandleFunc("POST /api/workspaces/{teamID}/keep-online", s.requireAuth(s.handleKeepOnlineWorkspace))
 	mux.HandleFunc("DELETE /api/workspaces/{teamID}", s.requireAuth(s.handleDeleteWorkspace))
 	mux.HandleFunc("POST /api/settings/timezone", s.requireAuth(s.handleSetTimezone))
@@ -227,6 +231,19 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(data)
+}
+
+func (s *Server) handleStaticAsset(path, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := staticFS.ReadFile(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+	}
 }
 
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
@@ -414,27 +431,30 @@ func clientIP(r *http.Request) string {
 
 // WorkspaceDTO intentionally omits Xoxc and Xoxd so tokens never leave the server.
 type WorkspaceDTO struct {
-	TeamID           string           `json:"team_id"`
-	Name             string           `json:"name"`
-	UserID           string           `json:"user_id"`
-	Domain           string           `json:"domain,omitempty"`
-	Source           string           `json:"source,omitempty"`
-	UserInfo         *store.UserInfo  `json:"user_info,omitempty"`
-	Paused           bool             `json:"paused"`
-	ManualOnly       bool             `json:"manual_only"`
-	TokenInvalid     bool             `json:"token_invalid"`
-	KeepOnlineActive bool             `json:"keep_online_active"`
-	KeepOnlineUntil  string           `json:"keep_online_until,omitempty"`
-	Schedule         *schedule.Window `json:"schedule,omitempty"`
-	ScheduleLabel    string           `json:"schedule_label"`
-	Badge            string           `json:"badge"`
-	BadgeTone        string           `json:"badge_tone"`
-	StatusText       string           `json:"status_text"`
-	Connected        bool             `json:"connected"`
-	Presence         string           `json:"presence"`
-	ConnectionCount  int              `json:"connection_count"`
-	LastActivity     int64            `json:"last_activity,omitempty"`
-	ManualAway       bool             `json:"manual_away,omitempty"`
+	TeamID                string                   `json:"team_id"`
+	Name                  string                   `json:"name"`
+	UserID                string                   `json:"user_id"`
+	Domain                string                   `json:"domain,omitempty"`
+	Source                string                   `json:"source,omitempty"`
+	UserInfo              *store.UserInfo          `json:"user_info,omitempty"`
+	Paused                bool                     `json:"paused"`
+	ManualOnly            bool                     `json:"manual_only"`
+	TokenInvalid          bool                     `json:"token_invalid"`
+	KeepOnlineActive      bool                     `json:"keep_online_active"`
+	KeepOnlineUntil       string                   `json:"keep_online_until,omitempty"`
+	Schedule              *schedule.Window         `json:"schedule,omitempty"`
+	ScheduleLabel         string                   `json:"schedule_label"`
+	Calendar              []schedule.CalendarBlock `json:"calendar"`
+	ActiveCalendarBlock   *schedule.CalendarBlock  `json:"active_calendar_block,omitempty"`
+	UpcomingCalendarCount int                      `json:"upcoming_calendar_count"`
+	Badge                 string                   `json:"badge"`
+	BadgeTone             string                   `json:"badge_tone"`
+	StatusText            string                   `json:"status_text"`
+	Connected             bool                     `json:"connected"`
+	Presence              string                   `json:"presence"`
+	ConnectionCount       int                      `json:"connection_count"`
+	LastActivity          int64                    `json:"last_activity,omitempty"`
+	ManualAway            bool                     `json:"manual_away,omitempty"`
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -474,28 +494,37 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 		badge, tone := computeBadge(ws, dws, now, tz)
 		statusText := computeStatusText(ws, dws, pres, now, tz, daemonRunning)
+		cal := ws.Calendar
+		if cal == nil {
+			cal = []schedule.CalendarBlock{}
+		}
+		activeBlk, _ := schedule.EvaluateCalendar(ws.Calendar, now, tz)
+		upcoming := schedule.CountUpcomingBlocks(ws.Calendar, now, tz)
 		items = append(items, WorkspaceDTO{
-			TeamID:           ws.TeamID,
-			Name:             ws.Name,
-			UserID:           ws.UserID,
-			Domain:           ws.Domain,
-			Source:           ws.Source,
-			UserInfo:         ws.UserInfo,
-			Paused:           ws.Paused,
-			ManualOnly:       ws.Schedule != nil && ws.Schedule.ManualOnly,
-			TokenInvalid:     ws.TokenInvalid || (!dws.TokenValid && dws.TeamID != ""),
-			KeepOnlineActive: ws.KeepOnlineActive(now),
-			KeepOnlineUntil:  ws.KeepOnlineUntil,
-			Schedule:         ws.Schedule,
-			ScheduleLabel:    schedule.Format(ws.Schedule),
-			Badge:            badge,
-			BadgeTone:        tone,
-			StatusText:       statusText,
-			Connected:        dws.Connected,
-			Presence:         pres.Presence,
-			ConnectionCount:  pres.ConnectionCount,
-			LastActivity:     pres.LastActivity,
-			ManualAway:       pres.ManualAway,
+			TeamID:                ws.TeamID,
+			Name:                  ws.Name,
+			UserID:                ws.UserID,
+			Domain:                ws.Domain,
+			Source:                ws.Source,
+			UserInfo:              ws.UserInfo,
+			Paused:                ws.Paused,
+			ManualOnly:            ws.Schedule != nil && ws.Schedule.ManualOnly,
+			TokenInvalid:          ws.TokenInvalid || (!dws.TokenValid && dws.TeamID != ""),
+			KeepOnlineActive:      ws.KeepOnlineActive(now),
+			KeepOnlineUntil:       ws.KeepOnlineUntil,
+			Schedule:              ws.Schedule,
+			ScheduleLabel:         schedule.Format(ws.Schedule),
+			Calendar:              cal,
+			ActiveCalendarBlock:   activeBlk,
+			UpcomingCalendarCount: upcoming,
+			Badge:                 badge,
+			BadgeTone:             tone,
+			StatusText:            statusText,
+			Connected:             dws.Connected,
+			Presence:              pres.Presence,
+			ConnectionCount:       pres.ConnectionCount,
+			LastActivity:          pres.LastActivity,
+			ManualAway:            pres.ManualAway,
 		})
 	}
 
@@ -503,7 +532,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		loc = time.UTC
 	}
-	serverClock := now.In(loc).Format("3:04 PM")
+	localNow := now.In(loc)
+	serverClock := localNow.Format("3:04 PM")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":         s.cfg.Version,
@@ -512,6 +542,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"connected_count": connectedCount,
 		"timezone":        tz,
 		"server_time":     serverClock,
+		"server_date":     localNow.Format("2006-01-02"),
+		"server_minutes":  localNow.Hour()*60 + localNow.Minute(),
 		"chrome_snippet":  bootstrap.ChromeSnippet,
 		"workspaces":      items,
 	})
@@ -575,11 +607,17 @@ func computeBadge(ws store.Workspace, dws daemon.WorkspaceStatus, now time.Time,
 	if ws.KeepOnlineActive(now) {
 		return "Stay online", "info"
 	}
-	if ws.Schedule != nil && ws.Schedule.ManualOnly {
-		return "Manual", "muted"
-	}
 	if ws.Paused {
 		return "Paused", "warning"
+	}
+	if blk, ok := schedule.EvaluateCalendar(ws.Calendar, now, tz); ok {
+		if blk.Type == schedule.BlockOffline {
+			return "Calendar offline", "offline"
+		}
+		return "Calendar online", "success"
+	}
+	if ws.Schedule != nil && ws.Schedule.ManualOnly {
+		return "Manual", "muted"
 	}
 	if !schedule.InWindow(ws.Schedule, now, tz) {
 		return "Outside hours", "muted"
@@ -611,14 +649,27 @@ func computeStatusText(ws store.Workspace, dws daemon.WorkspaceStatus, p slackx.
 		}
 		return "Staying online"
 	}
-	if ws.Schedule != nil && ws.Schedule.ManualOnly {
-		return "Off (manual only — use Stay Online when needed)"
-	}
 	if ws.Paused {
 		return "Paused manually"
 	}
-	if !schedule.InWindow(ws.Schedule, now, tz) {
-		return "Outside scheduled hours"
+	activeBlk, hasBlk := schedule.EvaluateCalendar(ws.Calendar, now, tz)
+	if hasBlk && activeBlk.Type == schedule.BlockOffline {
+		msg := "Calendar offline until " + schedule.FormatCalendarClock(activeBlk.End)
+		if activeBlk.Note != "" {
+			msg += " (" + activeBlk.Note + ")"
+		}
+		return msg
+	}
+	if !hasBlk {
+		if ws.Schedule != nil && ws.Schedule.ManualOnly {
+			if schedule.CountUpcomingBlocks(ws.Calendar, now, tz) > 0 {
+				return "Off until next scheduled calendar block"
+			}
+			return "Off (manual only — use Calendar or Stay Online)"
+		}
+		if !schedule.InWindow(ws.Schedule, now, tz) {
+			return "Outside scheduled hours"
+		}
 	}
 	if !dws.Connected {
 		return "Connecting to Slack..."
@@ -628,6 +679,13 @@ func computeStatusText(ws store.Workspace, dws daemon.WorkspaceStatus, p slackx.
 	}
 	if p.Presence == "away" {
 		return "Showing away, reconnecting"
+	}
+	if hasBlk && activeBlk.Type == schedule.BlockOnline {
+		msg := "Keeping you green · calendar until " + schedule.FormatCalendarClock(activeBlk.End)
+		if activeBlk.Note != "" {
+			msg += " (" + activeBlk.Note + ")"
+		}
+		return msg
 	}
 	if p.Presence == "active" {
 		return "Keeping you green"
@@ -912,6 +970,51 @@ func (s *Server) handleRemoveScheduleWorkspace(w http.ResponseWriter, r *http.Re
 	}
 	s.tryReload()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleGetCalendar(w http.ResponseWriter, r *http.Request) {
+	teamID := r.PathValue("teamID")
+	ws, ok := s.deps.Store.Workspace(teamID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "workspace not found")
+		return
+	}
+	blocks := ws.Calendar
+	if blocks == nil {
+		blocks = []schedule.CalendarBlock{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"team_id": ws.TeamID,
+		"blocks":  blocks,
+	})
+}
+
+func (s *Server) handleSaveCalendar(w http.ResponseWriter, r *http.Request) {
+	teamID := r.PathValue("teamID")
+	var req struct {
+		Blocks []schedule.CalendarBlock `json:"blocks"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	normalized, err := schedule.NormalizeCalendarBlocks(req.Blocks)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	err = s.deps.Store.UpdateWorkspace(teamID, func(ws *store.Workspace) {
+		ws.Calendar = normalized
+	})
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.tryReload()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"blocks": normalized,
+	})
 }
 
 func (s *Server) handleKeepOnlineWorkspace(w http.ResponseWriter, r *http.Request) {

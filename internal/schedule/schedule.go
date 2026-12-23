@@ -3,10 +3,29 @@ package schedule
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+const (
+	BlockOnline  = "online"
+	BlockOffline = "offline"
+
+	MaxCalendarBlocks = 2000
+)
+
+// CalendarBlock schedules a specific calendar date and time range to keep a
+// workspace online or offline, taking precedence over the recurring Window.
+type CalendarBlock struct {
+	ID    string `json:"id"`
+	Date  string `json:"date"`           // YYYY-MM-DD in schedule timezone
+	Start string `json:"start"`          // HH:MM (00:00..23:59)
+	End   string `json:"end"`            // HH:MM (00:01..24:00)
+	Type  string `json:"type"`           // "online" or "offline"
+	Note  string `json:"note,omitempty"` // optional user label
+}
 
 var DayIDs = []string{
 	"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
@@ -252,3 +271,204 @@ func has(set map[string]struct{}, k string) bool {
 	_, ok := set[k]
 	return ok
 }
+
+// ParseCalendarMinutes parses a 24-hour HH:MM string for calendar blocks.
+// When allowEndOfDay is true, "24:00" is accepted and returns 1440.
+func ParseCalendarMinutes(text string, allowEndOfDay bool) (int, bool) {
+	raw := strings.TrimSpace(text)
+	bits := strings.Split(raw, ":")
+	if len(bits) != 2 || len(bits[0]) == 0 || len(bits[1]) != 2 {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(bits[0])
+	m, err2 := strconv.Atoi(bits[1])
+	if err1 != nil || err2 != nil || m < 0 || m > 59 {
+		return 0, false
+	}
+	if h == 24 && m == 0 && allowEndOfDay {
+		return 24 * 60, true
+	}
+	if h < 0 || h > 23 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+func formatCalendarMinutes(total int) string {
+	if total == 24*60 {
+		return "24:00"
+	}
+	return fmt.Sprintf("%02d:%02d", total/60, total%60)
+}
+
+// FormatCalendarClock formats a calendar HH:MM timestamp (including "24:00") for display.
+func FormatCalendarClock(hhmm string) string {
+	mins, ok := ParseCalendarMinutes(hhmm, true)
+	if !ok {
+		return hhmm
+	}
+	if mins == 24*60 {
+		return "12:00 AM"
+	}
+	return Clock12h(mins/60, mins%60)
+}
+
+// NormalizeCalendarBlocks validates, canonicalizes, and sorts calendar blocks.
+func NormalizeCalendarBlocks(blocks []CalendarBlock) ([]CalendarBlock, error) {
+	if len(blocks) > MaxCalendarBlocks {
+		return nil, fmt.Errorf("too many calendar blocks (max %d)", MaxCalendarBlocks)
+	}
+	out := make([]CalendarBlock, 0, len(blocks))
+	seenIDs := make(map[string]bool, len(blocks))
+	for i, b := range blocks {
+		dateStr := strings.TrimSpace(b.Date)
+		parsedDate, err := time.Parse("2006-01-02", dateStr)
+		if err != nil || parsedDate.Format("2006-01-02") != dateStr {
+			return nil, fmt.Errorf("block %d: invalid date %q (expected YYYY-MM-DD)", i+1, b.Date)
+		}
+		typ := strings.ToLower(strings.TrimSpace(b.Type))
+		if typ != BlockOnline && typ != BlockOffline {
+			return nil, fmt.Errorf("block %d: invalid type %q (expected online or offline)", i+1, b.Type)
+		}
+		startMin, ok1 := ParseCalendarMinutes(b.Start, false)
+		endMin, ok2 := ParseCalendarMinutes(b.End, true)
+		if !ok1 || !ok2 {
+			return nil, fmt.Errorf("block %d: invalid time range %q - %q", i+1, b.Start, b.End)
+		}
+		if startMin >= endMin {
+			return nil, fmt.Errorf("block %d: start time %q must be before end time %q", i+1, b.Start, b.End)
+		}
+
+		note := strings.TrimSpace(b.Note)
+		if runes := []rune(note); len(runes) > 120 {
+			note = strings.TrimSpace(string(runes[:120]))
+		}
+
+		id := strings.TrimSpace(b.ID)
+		if len(id) > 64 {
+			id = id[:64]
+		}
+		if id == "" || seenIDs[id] {
+			id = fmt.Sprintf("blk-%s-%04d-%04d-%d", dateStr, startMin, endMin, i)
+			for seenIDs[id] {
+				id += "x"
+			}
+		}
+		seenIDs[id] = true
+
+		out = append(out, CalendarBlock{
+			ID:    id,
+			Date:  dateStr,
+			Start: formatCalendarMinutes(startMin),
+			End:   formatCalendarMinutes(endMin),
+			Type:  typ,
+			Note:  note,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date < out[j].Date
+		}
+		if out[i].Start != out[j].Start {
+			return out[i].Start < out[j].Start
+		}
+		if out[i].End != out[j].End {
+			return out[i].End < out[j].End
+		}
+		if out[i].Type != out[j].Type {
+			return out[i].Type < out[j].Type
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// EvaluateCalendar returns the active calendar block covering now (in tzName),
+// if any. Offline blocks take precedence over online blocks when overlapping.
+func EvaluateCalendar(blocks []CalendarBlock, now time.Time, tzName string) (*CalendarBlock, bool) {
+	if len(blocks) == 0 {
+		return nil, false
+	}
+	if tzName == "" {
+		tzName = "UTC"
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		loc = time.UTC
+	}
+	localNow := now.In(loc)
+	today := localNow.Format("2006-01-02")
+	curMin := localNow.Hour()*60 + localNow.Minute()
+
+	var onlineMatch *CalendarBlock
+	for i := range blocks {
+		b := blocks[i]
+		if b.Date != today {
+			continue
+		}
+		startMin, ok1 := ParseCalendarMinutes(b.Start, false)
+		endMin, ok2 := ParseCalendarMinutes(b.End, true)
+		if !ok1 || !ok2 || startMin >= endMin {
+			continue
+		}
+		if curMin >= startMin && curMin < endMin {
+			if b.Type == BlockOffline {
+				cp := b
+				return &cp, true
+			}
+			if b.Type == BlockOnline && onlineMatch == nil {
+				cp := b
+				onlineMatch = &cp
+			}
+		}
+	}
+	if onlineMatch != nil {
+		return onlineMatch, true
+	}
+	return nil, false
+}
+
+// InWindowWithCalendar evaluates calendar blocks first (specific date overrides)
+// and falls back to the recurring Window when no calendar block covers now.
+func InWindowWithCalendar(w *Window, blocks []CalendarBlock, now time.Time, tzName string) bool {
+	if tzName == "" && w != nil && w.Timezone != "" {
+		tzName = w.Timezone
+	}
+	if blk, ok := EvaluateCalendar(blocks, now, tzName); ok {
+		return blk.Type == BlockOnline
+	}
+	return InWindow(w, now, tzName)
+}
+
+// CountUpcomingBlocks returns the number of calendar blocks active right now or
+// scheduled for later today / future dates in tzName.
+func CountUpcomingBlocks(blocks []CalendarBlock, now time.Time, tzName string) int {
+	if len(blocks) == 0 {
+		return 0
+	}
+	if tzName == "" {
+		tzName = "UTC"
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		loc = time.UTC
+	}
+	localNow := now.In(loc)
+	today := localNow.Format("2006-01-02")
+	curMin := localNow.Hour()*60 + localNow.Minute()
+
+	count := 0
+	for _, b := range blocks {
+		if b.Date > today {
+			count++
+			continue
+		}
+		if b.Date == today {
+			if endMin, ok := ParseCalendarMinutes(b.End, true); ok && endMin > curMin {
+				count++
+			}
+		}
+	}
+	return count
+}
+

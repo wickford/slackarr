@@ -164,3 +164,98 @@ func TestManualOnlyNeverInWindow(t *testing.T) {
 		t.Fatalf("Format(ManualOnly) = %q", got)
 	}
 }
+
+func TestNormalizeCalendarBlocks(t *testing.T) {
+	got, err := NormalizeCalendarBlocks([]CalendarBlock{
+		{Date: "2026-12-24", Start: "13:00", End: "17:00", Type: "online", Note: "  Afternoon  "},
+		{Date: "2026-12-24", Start: "9:00", End: "12:00", Type: "ONLINE"},
+		{Date: "2026-12-23", Start: "00:00", End: "24:00", Type: "offline", Note: "PTO"},
+	})
+	if err != nil {
+		t.Fatalf("NormalizeCalendarBlocks: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("len = %d, want 3", len(got))
+	}
+	if got[0].Date != "2026-12-23" || got[0].End != "24:00" || got[0].Type != BlockOffline {
+		t.Fatalf("unexpected first sorted block: %+v", got[0])
+	}
+	if got[1].Start != "09:00" || got[1].Type != BlockOnline {
+		t.Fatalf("unexpected second sorted block: %+v", got[1])
+	}
+	if got[2].Note != "Afternoon" || got[2].ID == "" {
+		t.Fatalf("unexpected third sorted block: %+v", got[2])
+	}
+
+	// Invalid cases
+	invalid := [][]CalendarBlock{
+		{{Date: "2026-13-01", Start: "09:00", End: "10:00", Type: "online"}},
+		{{Date: "2026-12-23", Start: "10:00", End: "09:00", Type: "online"}},
+		{{Date: "2026-12-23", Start: "10:00", End: "10:00", Type: "online"}},
+		{{Date: "2026-12-23", Start: "24:00", End: "24:00", Type: "online"}},
+		{{Date: "2026-12-23", Start: "09:00", End: "10:00", Type: "maybe"}},
+	}
+	for i, tc := range invalid {
+		if _, err := NormalizeCalendarBlocks(tc); err == nil {
+			t.Errorf("case %d (%+v): expected error, got nil", i, tc)
+		}
+	}
+}
+
+func TestInWindowWithCalendarPrecedenceAndTimezone(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recurring := &Window{
+		ActiveDays: []string{"monday", "tuesday", "wednesday", "thursday", "friday"},
+		StartTime:  "09:00",
+		EndTime:    "17:00",
+	}
+	blocks := []CalendarBlock{
+		// Offline lunch inside Mon-Fri 9-5 recurring window (Wednesday 2026-12-23)
+		{ID: "b1", Date: "2026-12-23", Start: "12:00", End: "13:00", Type: BlockOffline, Note: "Lunch"},
+		// Online overtime outside recurring window
+		{ID: "b2", Date: "2026-12-23", Start: "18:00", End: "20:00", Type: BlockOnline, Note: "Deploy"},
+		// All-day end-of-day boundary test on Saturday 2026-12-26
+		{ID: "b3", Date: "2026-12-26", Start: "22:00", End: "24:00", Type: BlockOnline},
+		// Overlapping online + offline: offline must win
+		{ID: "b4", Date: "2026-12-24", Start: "09:00", End: "17:00", Type: BlockOnline},
+		{ID: "b5", Date: "2026-12-24", Start: "14:00", End: "15:00", Type: BlockOffline, Note: "Dentist"},
+	}
+
+	// 10:00 AM ET -> falls back to recurring window (online)
+	if !InWindowWithCalendar(recurring, blocks, time.Date(2026, 12, 23, 10, 0, 0, 0, ny), "America/New_York") {
+		t.Fatal("expected 10:00 ET to be online via recurring window")
+	}
+	// 12:30 PM ET -> offline block overrides recurring window
+	if InWindowWithCalendar(recurring, blocks, time.Date(2026, 12, 23, 12, 30, 0, 0, ny), "America/New_York") {
+		t.Fatal("expected 12:30 ET to be offline due to calendar offline block")
+	}
+	// 18:30 ET -> online block overrides outside-hours recurring window (pass UTC equivalent 23:30 UTC!)
+	utc1830ET := time.Date(2026, 12, 23, 23, 30, 0, 0, time.UTC)
+	if !InWindowWithCalendar(recurring, blocks, utc1830ET, "America/New_York") {
+		t.Fatal("expected 23:30 UTC (18:30 ET) to be online via calendar online block")
+	}
+	// Saturday 23:59 ET -> inside 22:00-24:00 online block even with ManualOnly base window
+	satLate := time.Date(2026, 12, 26, 23, 59, 0, 0, ny)
+	if !InWindowWithCalendar(&Window{ManualOnly: true}, blocks, satLate, "America/New_York") {
+		t.Fatal("expected Saturday 23:59 ET to be online in 22:00-24:00 block")
+	}
+	// Overlap on Dec 24 at 14:30 -> offline must win over online
+	overlap := time.Date(2026, 12, 24, 14, 30, 0, 0, ny)
+	blk, ok := EvaluateCalendar(blocks, overlap, "America/New_York")
+	if !ok || blk.Type != BlockOffline || blk.Note != "Dentist" {
+		t.Fatalf("expected offline Dentist block to win overlap, got %+v ok=%v", blk, ok)
+	}
+	if InWindowWithCalendar(recurring, blocks, overlap, "America/New_York") {
+		t.Fatal("expected overlap to resolve offline")
+	}
+	// Upcoming count at 2026-12-23 13:00 ET: b1 ended at 13:00 (not upcoming), b2/b3/b4/b5 upcoming = 4
+	if got := CountUpcomingBlocks(blocks, time.Date(2026, 12, 23, 13, 0, 0, 0, ny), "America/New_York"); got != 4 {
+		t.Fatalf("CountUpcomingBlocks = %d, want 4", got)
+	}
+	if got := FormatCalendarClock("24:00"); got != "12:00 AM" {
+		t.Fatalf("FormatCalendarClock(24:00) = %q", got)
+	}
+}
