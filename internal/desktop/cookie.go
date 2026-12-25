@@ -13,7 +13,7 @@ func readDCookie(dbPath string) (string, error) {
 	if _, err := os.Stat(dbPath); err != nil {
 		return "", err
 	}
-	tmp, err := copyFileTemp(dbPath, "ag-cookies-*.db")
+	tmp, err := copyFileTemp(dbPath, "slackarr-cookies-*.db")
 	if err != nil {
 		return "", err
 	}

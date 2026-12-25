@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -134,6 +135,33 @@ func NudgeClock(text string, deltaMinutes int) string {
 	return Clock12h(total/60, total%60)
 }
 
+var locCache sync.Map // map[string]*time.Location
+
+// TryLoadLocation loads and caches an IANA timezone location.
+func TryLoadLocation(tzName string) (*time.Location, error) {
+	if tzName == "" || tzName == "UTC" {
+		return time.UTC, nil
+	}
+	if v, ok := locCache.Load(tzName); ok {
+		return v.(*time.Location), nil
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		return nil, err
+	}
+	locCache.Store(tzName, loc)
+	return loc, nil
+}
+
+// LoadLocation returns the cached *time.Location for tzName, falling back to UTC.
+func LoadLocation(tzName string) *time.Location {
+	loc, err := TryLoadLocation(tzName)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
 func DetectTimezone() string {
 	if loc := time.Local; loc != nil && loc != time.UTC && loc.String() != "Local" {
 		return loc.String()
@@ -141,7 +169,7 @@ func DetectTimezone() string {
 	if link, err := os.Readlink("/etc/localtime"); err == nil {
 		if i := strings.Index(link, "zoneinfo/"); i >= 0 {
 			tz := link[i+len("zoneinfo/"):]
-			if _, err := time.LoadLocation(tz); err == nil {
+			if _, err := TryLoadLocation(tz); err == nil {
 				return tz
 			}
 		}
@@ -159,14 +187,16 @@ func InWindow(w *Window, now time.Time, tzName string) bool {
 	if tzName == "" {
 		tzName = w.Timezone
 	}
-	if tzName == "" {
-		tzName = "UTC"
+	return inWindowLocal(w, now.In(LoadLocation(tzName)))
+}
+
+func inWindowLocal(w *Window, localNow time.Time) bool {
+	if w != nil && w.ManualOnly {
+		return false
 	}
-	loc, err := time.LoadLocation(tzName)
-	if err != nil {
-		loc = time.UTC
+	if w == nil || (len(w.ActiveDays) == 0 && w.StartTime == "" && w.EndTime == "") {
+		return true
 	}
-	now = now.In(loc)
 
 	start := w.StartTime
 	end := w.EndTime
@@ -179,21 +209,21 @@ func InWindow(w *Window, now time.Time, tzName string) bool {
 	sh, sm, ok1 := ParseClock(start)
 	eh, em, ok2 := ParseClock(end)
 	if !ok1 || !ok2 {
-		return dayAllowed(w.ActiveDays, now.Weekday())
+		return dayAllowed(w.ActiveDays, localNow.Weekday())
 	}
-	cur := now.Hour()*60 + now.Minute()
+	cur := localNow.Hour()*60 + localNow.Minute()
 	startM := sh*60 + sm
 	endM := eh*60 + em
 	if endM < startM {
 		if cur >= startM {
-			return dayAllowed(w.ActiveDays, now.Weekday())
+			return dayAllowed(w.ActiveDays, localNow.Weekday())
 		}
 		if cur < endM {
-			return dayAllowed(w.ActiveDays, now.AddDate(0, 0, -1).Weekday())
+			return dayAllowed(w.ActiveDays, localNow.AddDate(0, 0, -1).Weekday())
 		}
 		return false
 	}
-	if !dayAllowed(w.ActiveDays, now.Weekday()) {
+	if !dayAllowed(w.ActiveDays, localNow.Weekday()) {
 		return false
 	}
 	return cur >= startM && cur < endM
@@ -383,20 +413,75 @@ func NormalizeCalendarBlocks(blocks []CalendarBlock) ([]CalendarBlock, error) {
 	return out, nil
 }
 
+// State summarizes a workspace's schedule and calendar evaluation at a single instant.
+type State struct {
+	ActiveBlock   *CalendarBlock
+	InWindow      bool
+	ManualOnly    bool
+	UpcomingCount int
+}
+
+// Inspect evaluates active calendar blocks, upcoming block count, and the
+// recurring Window in a single pass with one timezone lookup.
+func Inspect(w *Window, blocks []CalendarBlock, now time.Time, tzName string) State {
+	if tzName == "" && w != nil && w.Timezone != "" {
+		tzName = w.Timezone
+	}
+	localNow := now.In(LoadLocation(tzName))
+	today := localNow.Format("2006-01-02")
+	curMin := localNow.Hour()*60 + localNow.Minute()
+
+	var offlineMatch, onlineMatch *CalendarBlock
+	upcoming := 0
+	for i := range blocks {
+		b := blocks[i]
+		if b.Date > today {
+			upcoming++
+			continue
+		}
+		if b.Date != today {
+			continue
+		}
+		startMin, ok1 := ParseCalendarMinutes(b.Start, false)
+		endMin, ok2 := ParseCalendarMinutes(b.End, true)
+		if !ok1 || !ok2 || startMin >= endMin {
+			continue
+		}
+		if endMin > curMin {
+			upcoming++
+		}
+		if curMin >= startMin && curMin < endMin {
+			if b.Type == BlockOffline && offlineMatch == nil {
+				cp := b
+				offlineMatch = &cp
+			} else if b.Type == BlockOnline && onlineMatch == nil {
+				cp := b
+				onlineMatch = &cp
+			}
+		}
+	}
+
+	active := offlineMatch
+	if active == nil {
+		active = onlineMatch
+	}
+	manualOnly := w != nil && w.ManualOnly
+	inWin := inWindowLocal(w, localNow)
+	return State{
+		ActiveBlock:   active,
+		InWindow:      inWin,
+		ManualOnly:    manualOnly,
+		UpcomingCount: upcoming,
+	}
+}
+
 // EvaluateCalendar returns the active calendar block covering now (in tzName),
 // if any. Offline blocks take precedence over online blocks when overlapping.
 func EvaluateCalendar(blocks []CalendarBlock, now time.Time, tzName string) (*CalendarBlock, bool) {
 	if len(blocks) == 0 {
 		return nil, false
 	}
-	if tzName == "" {
-		tzName = "UTC"
-	}
-	loc, err := time.LoadLocation(tzName)
-	if err != nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
+	localNow := now.In(LoadLocation(tzName))
 	today := localNow.Format("2006-01-02")
 	curMin := localNow.Hour()*60 + localNow.Minute()
 
@@ -446,14 +531,7 @@ func CountUpcomingBlocks(blocks []CalendarBlock, now time.Time, tzName string) i
 	if len(blocks) == 0 {
 		return 0
 	}
-	if tzName == "" {
-		tzName = "UTC"
-	}
-	loc, err := time.LoadLocation(tzName)
-	if err != nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
+	localNow := now.In(LoadLocation(tzName))
 	today := localNow.Format("2006-01-02")
 	curMin := localNow.Hour()*60 + localNow.Minute()
 

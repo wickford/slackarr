@@ -729,10 +729,7 @@ func (m model) statusBar() string {
 	} else {
 		parts = append(parts, errStyle.Render("daemon down"))
 	}
-	now := time.Now()
-	if loc, err := time.LoadLocation(m.tz); err == nil {
-		now = now.In(loc)
-	}
+	now := time.Now().In(schedule.LoadLocation(m.tz))
 	parts = append(parts, dimStyle.Render(m.tz+" "+now.Format("15:04")))
 	return strings.Join(parts, "   ")
 }
@@ -744,12 +741,13 @@ func (m model) viewList() string {
 	}
 	var b strings.Builder
 	now := time.Now()
+	daemonRunning := daemon.Running() && m.daemon.Running
 	daemonBy := map[string]daemon.WorkspaceStatus{}
 	for _, d := range m.daemon.Workspaces {
 		daemonBy[d.TeamID] = d
 	}
 	for i, ws := range m.workspaces {
-		line := m.renderWS(ws, daemonBy[ws.TeamID], now, i == m.sel)
+		line := m.renderWS(ws, daemonBy[ws.TeamID], now, daemonRunning, i == m.sel)
 		if i == m.sel {
 			b.WriteString(selStyle.Render(line) + "\n")
 		} else {
@@ -761,15 +759,20 @@ func (m model) viewList() string {
 	return b.String()
 }
 
-func (m model) renderWS(ws store.Workspace, dws daemon.WorkspaceStatus, now time.Time, selected bool) string {
+func (m model) renderWS(ws store.Workspace, dws daemon.WorkspaceStatus, now time.Time, daemonRunning, selected bool) string {
 	prefix := "  "
 	if selected {
 		prefix = "> "
 	}
-	badge, badgeColor := badgeOf(ws, dws, now, m.tz)
-	head := prefix + titleStyle.Render(ws.Name) + "  " + badgeColor.Render("["+badge+"]")
-	status, statusColor := statusOf(ws, dws, m.presence[ws.TeamID], now, m.tz)
-	lines := []string{head, "  " + statusColor.Render(status)}
+	pres := m.presence[ws.TeamID]
+	if dws.Connected && dws.Presence != nil && (dws.Presence.OK || dws.Presence.Presence != "") {
+		pres = *dws.Presence
+	}
+	ev := daemon.EvaluateWorkspace(ws, dws, pres, now, m.tz, daemonRunning)
+	badgeColor := toneStyle(ev.Tone)
+	statusColor := statusStyle(ev, pres, dws.Connected, daemonRunning)
+	head := prefix + titleStyle.Render(ws.Name) + "  " + badgeColor.Render("["+ev.Badge+"]")
+	lines := []string{head, "  " + statusColor.Render(ev.StatusText)}
 	if ws.UserInfo != nil && (ws.UserInfo.RealName != "" || ws.UserInfo.Email != "") {
 		u := ws.UserInfo.RealName
 		if ws.UserInfo.Email != "" {
@@ -777,7 +780,6 @@ func (m model) renderWS(ws store.Workspace, dws daemon.WorkspaceStatus, now time
 		}
 		lines = append(lines, "  "+dimStyle.Render(u))
 	}
-	pres := m.presence[ws.TeamID]
 	dot := dimStyle.Render("o unknown")
 	if pres.Presence == "active" {
 		dot = okStyle.Render("● active")
@@ -789,7 +791,11 @@ func (m model) renderWS(ws store.Workspace, dws daemon.WorkspaceStatus, now time
 		last = "  last " + time.Unix(pres.LastActivity, 0).Local().Format("3:04 PM")
 	}
 	lines = append(lines, fmt.Sprintf("  %s  %s%d conn%s", dimStyle.Render("status"), dot, pres.ConnectionCount, dimStyle.Render(last)))
-	lines = append(lines, "  "+dimStyle.Render(schedule.Format(ws.Schedule)))
+	schedLine := schedule.Format(ws.Schedule)
+	if ev.Schedule.UpcomingCount > 0 {
+		schedLine += fmt.Sprintf(" · %d calendar block(s)", ev.Schedule.UpcomingCount)
+	}
+	lines = append(lines, "  "+dimStyle.Render(schedLine))
 	if selected {
 		action := "Pause"
 		if ws.Paused {
@@ -800,55 +806,32 @@ func (m model) renderWS(ws store.Workspace, dws daemon.WorkspaceStatus, now time
 	return strings.Join(lines, "\n")
 }
 
-func badgeOf(ws store.Workspace, dws daemon.WorkspaceStatus, now time.Time, tz string) (string, lipgloss.Style) {
-	if ws.TokenInvalid || (!dws.TokenValid && dws.TeamID != "") {
-		return "Expired", errStyle
+func toneStyle(tone string) lipgloss.Style {
+	switch tone {
+	case "success":
+		return okStyle
+	case "info":
+		return cyanStyle
+	case "warning":
+		return warnStyle
+	case "error", "offline":
+		return errStyle
+	default:
+		return dimStyle
 	}
-	if ws.KeepOnlineActive(now) {
-		return "Stay online", cyanStyle
-	}
-	if ws.Paused {
-		return "Paused", warnStyle
-	}
-	if !schedule.InWindow(ws.Schedule, now, tz) {
-		return "Outside hours", dimStyle
-	}
-	return "Active", okStyle
 }
 
-func statusOf(ws store.Workspace, dws daemon.WorkspaceStatus, p slackx.Presence, now time.Time, tz string) (string, lipgloss.Style) {
-	if ws.TokenInvalid || p.Presence == "invalid" || (!dws.TokenValid && dws.TeamID != "") {
-		return "tokens expired, quit and run: slackarr reauth", errStyle
+func statusStyle(ev daemon.WorkspaceView, p slackx.Presence, connected, daemonRunning bool) lipgloss.Style {
+	if ev.Tone == "error" || !daemonRunning {
+		return errStyle
 	}
-	if ws.KeepOnlineActive(now) {
-		until, _ := time.Parse(time.RFC3339, ws.KeepOnlineUntil)
-		if p.Presence == "away" && p.ManualAway {
-			return "you set yourself Away in Slack", warnStyle
-		}
-		if p.Presence == "away" {
-			return "showing away, reconnecting", warnStyle
-		}
-		return "staying online until " + until.Local().Format("3:04 PM"), okStyle
+	if ev.Tone == "warning" || ev.Tone == "offline" || p.Presence == "away" || (ev.Tone == "success" && !connected) {
+		return warnStyle
 	}
-	if ws.Paused {
-		return "paused", warnStyle
+	if ev.Tone == "success" || ev.Tone == "info" {
+		return okStyle
 	}
-	if !schedule.InWindow(ws.Schedule, now, tz) {
-		return "outside scheduled hours", dimStyle
-	}
-	if !dws.Connected {
-		return "connecting to Slack", warnStyle
-	}
-	if p.Presence == "away" && p.ManualAway {
-		return "you set yourself Away in Slack", warnStyle
-	}
-	if p.Presence == "away" {
-		return "showing away, reconnecting", warnStyle
-	}
-	if p.Presence == "active" {
-		return "keeping you green", okStyle
-	}
-	return "checking status", dimStyle
+	return dimStyle
 }
 
 func (m model) viewImport() string {

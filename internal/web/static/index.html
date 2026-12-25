@@ -6,6 +6,13 @@
   <title>slackarr</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/calendar.css" />
+  <script>
+    (function () {
+      var s = localStorage.getItem('slackarr-theme');
+      var t = (s === 'light' || s === 'dark') ? s : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
   <style>
     :root {
       color-scheme: light dark;
@@ -28,28 +35,6 @@
       --shadow-lg: 0 18px 40px rgba(15, 23, 42, 0.16);
       --radius: 12px;
       --radius-sm: 8px;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) {
-        --bg: #0c1015;
-        --card: #131922;
-        --surface: #1a222d;
-        --border: #263040;
-        --border-subtle: #1e2734;
-        --fg: #f3f4f6;
-        --muted: #9ca3af;
-        --primary: #22c55e;
-        --primary-hover: #16a34a;
-        --primary-fg: #052e16;
-        --success: #22c55e;
-        --warning: #f59e0b;
-        --error: #f87171;
-        --info: #60a5fa;
-        --code: #e5e7eb;
-        --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
-        --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
-      }
     }
 
     :root[data-theme="dark"] {
@@ -752,7 +737,7 @@
       </div>
 
       <div class="header-actions">
-        <button id="btn-theme" type="button" class="btn" title="Toggle theme">Theme</button>
+        <button id="btn-theme" type="button" class="btn">Theme</button>
         <button id="btn-refresh" type="button" class="btn">Refresh</button>
         <button id="btn-add-ws" type="button" class="btn btn-primary">+ Add Workspace</button>
         <button id="btn-logout" type="button" class="btn">Sign Out</button>
@@ -1195,78 +1180,82 @@
       }
 
       const container = document.getElementById('view-workspaces');
+      let nextHTML = '';
       if (list.length === 0) {
-        container.innerHTML = `
+        nextHTML = `
           <div class="card empty-state">
             <h3>No Slack workspaces configured yet</h3>
             <p>Add your first workspace by pasting your Chrome Slack tokens. Everything stays encrypted on your machine.</p>
             <button type="button" class="btn btn-primary" data-action="add">+ Add Workspace</button>
           </div>`;
-        if (window._calendar) window._calendar.onStateUpdate(st);
-        return;
+      } else {
+        nextHTML = list.map(ws => {
+          const tone = ws.badge_tone || 'muted';
+          const dotCls = tone === 'success' ? 'dot-success'
+            : tone === 'error' ? 'dot-error'
+            : tone === 'offline' ? 'dot-offline'
+            : tone === 'warning' ? 'dot-warning'
+            : tone === 'info' ? 'dot-info'
+            : 'dot-muted';
+          const badgeCls = `badge-${tone}`;
+          const u = ws.user_info || {};
+          const userLabel = [u.real_name || u.display_name || u.name, u.email ? `(${u.email})` : ''].filter(Boolean).join(' ');
+          const presenceParts = [];
+          if (ws.presence === 'active' || ws.presence === 'away') {
+            presenceParts.push(`Slack: ${ws.presence}`);
+          }
+          if (ws.connection_count > 0) {
+            presenceParts.push(`${ws.connection_count} conn`);
+          }
+          const last = formatLastActivity(ws.last_activity);
+          if (last) presenceParts.push(last);
+          const upcomingCal = ws.upcoming_calendar_count || 0;
+          const hasCalendar = Array.isArray(ws.calendar) && ws.calendar.length > 0;
+          const showPause = !ws.manual_only || hasCalendar;
+          const scheduleSummary = upcomingCal > 0
+            ? `${ws.schedule_label} · ${upcomingCal} calendar ${upcomingCal === 1 ? 'block' : 'blocks'}`
+            : ws.schedule_label;
+
+          return `
+            <article class="card">
+              <div class="ws-top">
+                <div class="ws-identity">
+                  <div class="ws-name-row">
+                    <span class="dot ${dotCls}"></span>
+                    <h3>${escapeHTML(ws.name)}</h3>
+                    <span class="badge ${badgeCls}">${escapeHTML(ws.badge)}</span>
+                  </div>
+                  ${userLabel ? `<p class="ws-user">${escapeHTML(userLabel)}</p>` : ''}
+                </div>
+                <div class="ws-actions">
+                  ${ws.token_invalid ? `
+                    <button type="button" class="btn btn-sm btn-primary" data-action="reauth" data-team="${escapeHTML(ws.team_id)}">Re-authenticate</button>
+                  ` : `
+                    ${showPause ? `<button type="button" class="btn btn-sm" data-action="pause" data-team="${escapeHTML(ws.team_id)}">${ws.paused ? 'Resume' : 'Pause'}</button>` : ''}
+                    <button type="button" class="btn btn-sm ${ws.manual_only && !ws.keep_online_active && !upcomingCal ? 'btn-primary' : ''}" data-action="keep" data-team="${escapeHTML(ws.team_id)}">${ws.keep_online_active ? 'Change Override' : 'Stay Online'}</button>
+                    ${ws.keep_online_active ? `<button type="button" class="btn btn-sm btn-ghost-danger" data-action="cancel-keep" data-team="${escapeHTML(ws.team_id)}">Cancel Stay Online</button>` : ''}
+                  `}
+                  <button type="button" class="btn btn-sm" data-action="calendar" data-team="${escapeHTML(ws.team_id)}">${upcomingCal > 0 ? `Calendar (${upcomingCal})` : 'Calendar'}</button>
+                  <button type="button" class="btn btn-sm" data-action="schedule" data-team="${escapeHTML(ws.team_id)}">Schedule</button>
+                  <button type="button" class="btn btn-sm btn-ghost-danger" data-action="delete" data-team="${escapeHTML(ws.team_id)}">Remove</button>
+                </div>
+              </div>
+              ${ws.token_invalid ? `<div class="ws-alert">${escapeHTML(ws.status_text)}</div>` : ''}
+              <div class="ws-meta">
+                <div class="ws-meta-left">
+                  <span><strong>Status:</strong> ${escapeHTML(ws.status_text)}</span>
+                  <span><strong>Schedule:</strong> ${escapeHTML(scheduleSummary)}</span>
+                </div>
+                ${presenceParts.length ? `<div class="tabular">${escapeHTML(presenceParts.join(' · '))}</div>` : ''}
+              </div>
+            </article>`;
+        }).join('');
       }
 
-      container.innerHTML = list.map(ws => {
-        const tone = ws.badge_tone || 'muted';
-        const dotCls = tone === 'success' ? 'dot-success'
-          : tone === 'error' ? 'dot-error'
-          : tone === 'offline' ? 'dot-offline'
-          : tone === 'warning' ? 'dot-warning'
-          : tone === 'info' ? 'dot-info'
-          : 'dot-muted';
-        const badgeCls = `badge-${tone}`;
-        const u = ws.user_info || {};
-        const userLabel = [u.real_name || u.display_name || u.name, u.email ? `(${u.email})` : ''].filter(Boolean).join(' ');
-        const presenceParts = [];
-        if (ws.presence === 'active' || ws.presence === 'away') {
-          presenceParts.push(`Slack: ${ws.presence}`);
-        }
-        if (ws.connection_count > 0) {
-          presenceParts.push(`${ws.connection_count} conn`);
-        }
-        const last = formatLastActivity(ws.last_activity);
-        if (last) presenceParts.push(last);
-        const upcomingCal = ws.upcoming_calendar_count || 0;
-        const hasCalendar = Array.isArray(ws.calendar) && ws.calendar.length > 0;
-        const showPause = !ws.manual_only || hasCalendar;
-        const scheduleSummary = upcomingCal > 0
-          ? `${ws.schedule_label} · ${upcomingCal} calendar ${upcomingCal === 1 ? 'block' : 'blocks'}`
-          : ws.schedule_label;
-
-        return `
-          <article class="card">
-            <div class="ws-top">
-              <div class="ws-identity">
-                <div class="ws-name-row">
-                  <span class="dot ${dotCls}"></span>
-                  <h3>${escapeHTML(ws.name)}</h3>
-                  <span class="badge ${badgeCls}">${escapeHTML(ws.badge)}</span>
-                </div>
-                ${userLabel ? `<p class="ws-user">${escapeHTML(userLabel)}</p>` : ''}
-              </div>
-              <div class="ws-actions">
-                ${ws.token_invalid ? `
-                  <button type="button" class="btn btn-sm btn-primary" data-action="reauth" data-team="${escapeHTML(ws.team_id)}">Re-authenticate</button>
-                ` : `
-                  ${showPause ? `<button type="button" class="btn btn-sm" data-action="pause" data-team="${escapeHTML(ws.team_id)}">${ws.paused ? 'Resume' : 'Pause'}</button>` : ''}
-                  <button type="button" class="btn btn-sm ${ws.manual_only && !ws.keep_online_active && !upcomingCal ? 'btn-primary' : ''}" data-action="keep" data-team="${escapeHTML(ws.team_id)}">${ws.keep_online_active ? 'Change Override' : 'Stay Online'}</button>
-                  ${ws.keep_online_active ? `<button type="button" class="btn btn-sm btn-ghost-danger" data-action="cancel-keep" data-team="${escapeHTML(ws.team_id)}">Cancel Stay Online</button>` : ''}
-                `}
-                <button type="button" class="btn btn-sm" data-action="calendar" data-team="${escapeHTML(ws.team_id)}">${upcomingCal > 0 ? `Calendar (${upcomingCal})` : 'Calendar'}</button>
-                <button type="button" class="btn btn-sm" data-action="schedule" data-team="${escapeHTML(ws.team_id)}">Schedule</button>
-                <button type="button" class="btn btn-sm btn-ghost-danger" data-action="delete" data-team="${escapeHTML(ws.team_id)}">Remove</button>
-              </div>
-            </div>
-            ${ws.token_invalid ? `<div class="ws-alert">${escapeHTML(ws.status_text)}</div>` : ''}
-            <div class="ws-meta">
-              <div class="ws-meta-left">
-                <span><strong>Status:</strong> ${escapeHTML(ws.status_text)}</span>
-                <span><strong>Schedule:</strong> ${escapeHTML(scheduleSummary)}</span>
-              </div>
-              ${presenceParts.length ? `<div class="tabular">${escapeHTML(presenceParts.join(' · '))}</div>` : ''}
-            </div>
-          </article>`;
-      }).join('');
+      if (nextHTML !== app.lastWsHTML) {
+        app.lastWsHTML = nextHTML;
+        container.innerHTML = nextHTML;
+      }
 
       if (window._calendar) window._calendar.onStateUpdate(st);
     }
@@ -1314,6 +1303,13 @@
         } catch {}
       }, 10000);
     }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !app.pollTimer) return;
+      if (window._calendar && window._calendar.isBusy()) return;
+      loadState(false).catch(() => {});
+      if (app.activeTab === 'logs') loadLogs().catch(() => {});
+    });
 
     function stopPolling() {
       if (app.pollTimer) {
@@ -1400,24 +1396,21 @@
 
     // Theme persistence
     function initTheme() {
-      const saved = localStorage.getItem('slackarr-theme');
-      if (saved === 'light' || saved === 'dark') {
-        document.documentElement.setAttribute('data-theme', saved);
-      }
       updateThemeBtn();
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+        if (localStorage.getItem('slackarr-theme')) return;
+        document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+        updateThemeBtn();
+      });
     }
 
     function updateThemeBtn() {
-      const cur = document.documentElement.getAttribute('data-theme');
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const isDark = cur ? cur === 'dark' : prefersDark;
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
       document.getElementById('btn-theme').textContent = isDark ? 'Light Mode' : 'Dark Mode';
     }
 
     document.getElementById('btn-theme').addEventListener('click', () => {
-      const cur = document.documentElement.getAttribute('data-theme');
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const next = (cur ? cur === 'dark' : prefersDark) ? 'light' : 'dark';
+      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', next);
       localStorage.setItem('slackarr-theme', next);
       updateThemeBtn();
@@ -1503,6 +1496,7 @@
 
     window._calendar = new window.SlackarrCalendar({
       api,
+      escapeHTML,
       getState: () => app.state,
       refreshState: loadState,
       showToast,
@@ -1520,7 +1514,7 @@
       try {
         await api('POST', '/api/auth/login', { password: document.getElementById('login-password').value });
         document.getElementById('login-password').value = '';
-        await loadState(true);
+        await loadState(false);
         showScreen('app');
         startPolling();
       } catch (err) {
@@ -1826,7 +1820,7 @@
           showScreen('login');
           return;
         }
-        await loadState(true);
+        await loadState(false);
         showScreen('app');
         startPolling();
       } catch (err) {

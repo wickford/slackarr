@@ -31,14 +31,6 @@ func save(st *store.Store, f desktop.Found, auth slackx.Auth, source string) (Re
 		name = "Workspace"
 	}
 	profile, _ := slackx.GetUser(f.Xoxc, f.Xoxd, auth.UserID)
-	existing, _ := st.Workspaces()
-	added := true
-	for _, ws := range existing {
-		if ws.TeamID == auth.TeamID {
-			added = false
-			break
-		}
-	}
 	ws := store.Workspace{
 		Name:   name,
 		TeamID: auth.TeamID,
@@ -52,7 +44,8 @@ func save(st *store.Store, f desktop.Found, auth slackx.Auth, source string) (Re
 			DisplayName: profile.DisplayName, Email: profile.Email,
 		},
 	}
-	if err := st.SaveWorkspace(ws); err != nil {
+	added, err := st.UpsertWorkspace(ws)
+	if err != nil {
 		return Result{}, err
 	}
 	return Result{Name: name, TeamID: auth.TeamID, Added: added}, nil

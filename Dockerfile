@@ -21,5 +21,5 @@ USER slackarr
 WORKDIR /home/slackarr
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD slackarr status | grep -q '^Daemon:  running'
+    CMD ["slackarr", "ping"]
 CMD ["slackarr", "daemon"]

@@ -25,7 +25,7 @@ type localConfig struct {
 var xoxcRe = regexp.MustCompile(`xoxc-[A-Za-z0-9_-]{40,}`)
 
 func readTokens(leveldbDir string) (map[string]teamEntry, error) {
-	tmp, err := copyDirFilesTemp(leveldbDir, "ag-leveldb-*")
+	tmp, err := copyDirFilesTemp(leveldbDir, "slackarr-leveldb-*")
 	if err != nil {
 		return nil, err
 	}

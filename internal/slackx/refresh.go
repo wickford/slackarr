@@ -1,6 +1,7 @@
 package slackx
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -77,11 +78,11 @@ func RefreshToken(domain, xoxd string) (string, error) {
 	// Rate limits and 5xx errors are transient — surface them directly instead
 	// of hammering a second endpoint.
 	var rl RateLimited
-	if isRateLimit(err, &rl) {
+	if errors.As(err, &rl) {
 		return "", err
 	}
 	var he HTTPError
-	if isHTTPError(err, &he) && he.Status >= 500 {
+	if errors.As(err, &he) && he.Status >= 500 {
 		return "", err
 	}
 	if fallbackBootURL != nil {
@@ -160,22 +161,6 @@ func isSlackHost(host string) bool {
 
 func isLoopbackHost(host string) bool {
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
-}
-
-func isRateLimit(err error, dst *RateLimited) bool {
-	rl, ok := err.(RateLimited)
-	if ok {
-		*dst = rl
-	}
-	return ok
-}
-
-func isHTTPError(err error, dst *HTTPError) bool {
-	he, ok := err.(HTTPError)
-	if ok {
-		*dst = he
-	}
-	return ok
 }
 
 // cookieHeader pairs d with the d-s companion Slack's client expects, d-s is

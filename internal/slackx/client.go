@@ -109,15 +109,15 @@ func DecodeTokenBlob(raw string) (xoxc, xoxd string, err error) {
 	return payload.Xoxc, payload.Xoxd, nil
 }
 
-func headers(xoxc, xoxd string) http.Header {
-	h := make(http.Header)
+var apiClient = &http.Client{Timeout: 15 * time.Second}
+
+func setHeaders(h http.Header, xoxc, xoxd string) {
 	h.Set("Cookie", "d="+xoxd)
 	h.Set("Authorization", "Bearer "+xoxc)
 	h.Set("User-Agent", userAgent)
 	h.Set("Accept", "application/json, text/plain, */*")
 	h.Set("Origin", "https://app.slack.com")
 	h.Set("Referer", "https://app.slack.com/")
-	return h
 }
 
 func AuthTest(xoxc, xoxd string) (Auth, error) {
@@ -195,9 +195,8 @@ func do(method, rawURL, xoxc, xoxd string, body io.Reader, dest any) error {
 	if err != nil {
 		return err
 	}
-	req.Header = headers(xoxc, xoxd)
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	setHeaders(req.Header, xoxc, xoxd)
+	resp, err := apiClient.Do(req)
 	if err != nil {
 		return err
 	}

@@ -37,9 +37,11 @@ type Snapshot struct {
 	Status     string
 	Connected  bool
 	TokenValid bool
+	StartedAt  time.Time
 	Uptime     time.Duration
 	LastActive time.Time
 	Connects   int
+	Presence   Presence
 }
 
 type Session struct {
@@ -53,15 +55,17 @@ type Session struct {
 	// confirmed via auth.test that these tokens are no longer usable
 	OnTokenDead func(teamID, name string)
 
-	mu         sync.Mutex
-	status     string
-	connected  bool
-	tokenValid bool
-	started    time.Time
-	lastActive time.Time
-	connects   int
-	msgID      int
-	awayHits   int
+	mu             sync.Mutex
+	status         string
+	connected      bool
+	tokenValid     bool
+	started        time.Time
+	lastActive     time.Time
+	connects       int
+	msgID          int
+	awayHits       int
+	lastPresence   Presence
+	lastLoggedKind string
 
 	running atomic.Bool
 }
@@ -101,9 +105,11 @@ func (s *Session) Snapshot() Snapshot {
 		Status:     s.status,
 		Connected:  s.connected,
 		TokenValid: s.tokenValid,
+		StartedAt:  s.started,
 		Uptime:     up,
 		LastActive: s.lastActive,
 		Connects:   s.connects,
+		Presence:   s.lastPresence,
 	}
 }
 
@@ -231,11 +237,9 @@ func (s *Session) Run(ctx context.Context) {
 			}
 		case <-tickleT.C:
 			if conn != nil {
-				if err := s.sendJSON(conn, map[string]any{
+				_ = s.sendJSON(conn, map[string]any{
 					"type": "tickle", "reason": "mousedown", "id": s.nextID(),
-				}); err == nil {
-					log.Printf("[%s] sent tickle", s.Name)
-				}
+				})
 			}
 		case <-presT.C:
 			if !s.checkPresence(connectWithRetry) {
@@ -279,6 +283,8 @@ func (e *handshakeError) Error() string {
 
 func (e *handshakeError) Unwrap() error { return e.err }
 
+var wsDialer = &websocket.Dialer{HandshakeTimeout: 8 * time.Second}
+
 func (s *Session) dial() (*websocket.Conn, error) {
 	u, err := url.Parse(wsURL)
 	if err != nil {
@@ -293,8 +299,7 @@ func (s *Session) dial() (*websocket.Conn, error) {
 	hdr.Set("User-Agent", userAgent)
 	hdr.Set("Origin", "https://app.slack.com")
 
-	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second}
-	conn, resp, err := dialer.Dial(u.String(), hdr)
+	conn, resp, err := wsDialer.Dial(u.String(), hdr)
 	if err != nil {
 		if resp != nil {
 			return nil, &handshakeError{Status: resp.StatusCode, err: err}
@@ -318,22 +323,30 @@ func (s *Session) sendJSON(conn *websocket.Conn, v any) error {
 	return nil
 }
 
+// wsEvent avoids allocating a full map[string]any for every incoming Slack
+// frame; only the three fields we inspect are decoded.
+type wsEvent struct {
+	Type     string `json:"type"`
+	User     string `json:"user"`
+	Presence string `json:"presence"`
+}
+
 func (s *Session) handleMessage(data []byte) {
-	var msg map[string]any
+	var msg wsEvent
 	if err := json.Unmarshal(data, &msg); err != nil {
 		return
 	}
-	switch msg["type"] {
+	switch msg.Type {
 	case "hello":
 		log.Printf("[%s] hello from Slack", s.Name)
 	case "presence_change":
-		if user, _ := msg["user"].(string); user == s.UserID {
-			if p, _ := msg["presence"].(string); p != "" {
-				s.mu.Lock()
-				s.status = p
-				s.mu.Unlock()
-				log.Printf("[%s] presence changed to %s", s.Name, p)
-			}
+		if msg.User == s.UserID && msg.Presence != "" {
+			s.mu.Lock()
+			s.status = msg.Presence
+			s.lastPresence.OK = true
+			s.lastPresence.Presence = msg.Presence
+			s.mu.Unlock()
+			log.Printf("[%s] presence changed to %s", s.Name, msg.Presence)
 		}
 	}
 }
@@ -352,29 +365,41 @@ func (s *Session) checkPresence(reconnect func() bool) bool {
 		return true
 	}
 	kind := classify(pres)
-	log.Printf("[%s] %s", s.Name, kind)
+	s.mu.Lock()
+	s.lastPresence = pres
+	changed := kind != s.lastLoggedKind
+	s.lastLoggedKind = kind
 	switch kind {
 	case "active":
-		s.mu.Lock()
 		s.awayHits = 0
 		s.status = "active"
 		s.mu.Unlock()
+		if changed {
+			log.Printf("[%s] presence: active", s.Name)
+		}
 	case "manual_away":
-		s.mu.Lock()
 		s.awayHits = 0
 		s.status = "manual_away"
 		s.mu.Unlock()
+		if changed {
+			log.Printf("[%s] presence: manual_away", s.Name)
+		}
 	case "away", "auto_away":
-		s.mu.Lock()
 		s.awayHits++
 		hits := s.awayHits
 		s.status = kind
 		s.mu.Unlock()
+		log.Printf("[%s] presence: %s", s.Name, kind)
 		if shouldReconnect(hits) {
 			log.Printf("[%s] reconnecting to reset presence", s.Name)
 			if !reconnect() {
 				return false
 			}
+		}
+	default:
+		s.mu.Unlock()
+		if changed {
+			log.Printf("[%s] presence: %s", s.Name, kind)
 		}
 	}
 	return true

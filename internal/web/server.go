@@ -218,43 +218,65 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+type cachedAsset struct {
+	data []byte
+	etag string
+}
+
+var preloadedAssets = func() map[string]cachedAsset {
+	paths := []string{
+		"static/index.html",
+		"static/favicon.svg",
+		"static/calendar.css",
+		"static/calendar.js",
+	}
+	out := make(map[string]cachedAsset, len(paths))
+	for _, p := range paths {
+		data, err := staticFS.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(data)
+		out[p] = cachedAsset{
+			data: data,
+			etag: `"` + hex.EncodeToString(sum[:8]) + `"`,
+		}
+	}
+	return out
+}()
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := staticFS.ReadFile("static/index.html")
-	if err != nil {
-		http.Error(w, "missing UI bundle", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(data)
+	s.serveAsset(w, r, "static/index.html", "text/html; charset=utf-8", "no-cache")
 }
 
 func (s *Server) handleStaticAsset(path, contentType string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := staticFS.ReadFile(path)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(data)
+		s.serveAsset(w, r, path, contentType, "no-cache")
 	}
 }
 
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
-	data, err := staticFS.ReadFile("static/favicon.svg")
-	if err != nil {
+	s.serveAsset(w, r, "static/favicon.svg", "image/svg+xml", "public, max-age=86400")
+}
+
+func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request, path, contentType, cacheControl string) {
+	asset, ok := preloadedAssets[path]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(data)
+	w.Header().Set("ETag", asset.etag)
+	w.Header().Set("Cache-Control", cacheControl)
+	if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, asset.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(asset.data)
 }
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
@@ -416,8 +438,24 @@ func (s *Server) allowLoginAttempt(ip string) bool {
 
 func (s *Server) recordLoginFailure(ip string) {
 	now := s.deps.Now()
+	cutoff := now.Add(-5 * time.Minute)
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
+	if len(s.attempts) > 64 {
+		for k, times := range s.attempts {
+			kept := times[:0]
+			for _, t := range times {
+				if t.After(cutoff) {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.attempts, k)
+			} else {
+				s.attempts[k] = kept
+			}
+		}
+	}
 	s.attempts[ip] = append(s.attempts[ip], now)
 }
 
@@ -482,7 +520,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.deps.Now()
-	presMap := s.fetchPresenceAll(list, forceRefresh)
+	presMap := s.fetchPresenceAll(list, byTeam, forceRefresh)
 
 	items := make([]WorkspaceDTO, 0, len(list))
 	connectedCount := 0
@@ -492,14 +530,11 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		if dws.Connected {
 			connectedCount++
 		}
-		badge, tone := computeBadge(ws, dws, now, tz)
-		statusText := computeStatusText(ws, dws, pres, now, tz, daemonRunning)
+		ev := daemon.EvaluateWorkspace(ws, dws, pres, now, tz, daemonRunning)
 		cal := ws.Calendar
 		if cal == nil {
 			cal = []schedule.CalendarBlock{}
 		}
-		activeBlk, _ := schedule.EvaluateCalendar(ws.Calendar, now, tz)
-		upcoming := schedule.CountUpcomingBlocks(ws.Calendar, now, tz)
 		items = append(items, WorkspaceDTO{
 			TeamID:                ws.TeamID,
 			Name:                  ws.Name,
@@ -508,18 +543,18 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			Source:                ws.Source,
 			UserInfo:              ws.UserInfo,
 			Paused:                ws.Paused,
-			ManualOnly:            ws.Schedule != nil && ws.Schedule.ManualOnly,
+			ManualOnly:            ev.Schedule.ManualOnly,
 			TokenInvalid:          ws.TokenInvalid || (!dws.TokenValid && dws.TeamID != ""),
 			KeepOnlineActive:      ws.KeepOnlineActive(now),
 			KeepOnlineUntil:       ws.KeepOnlineUntil,
 			Schedule:              ws.Schedule,
 			ScheduleLabel:         schedule.Format(ws.Schedule),
 			Calendar:              cal,
-			ActiveCalendarBlock:   activeBlk,
-			UpcomingCalendarCount: upcoming,
-			Badge:                 badge,
-			BadgeTone:             tone,
-			StatusText:            statusText,
+			ActiveCalendarBlock:   ev.Schedule.ActiveBlock,
+			UpcomingCalendarCount: ev.Schedule.UpcomingCount,
+			Badge:                 ev.Badge,
+			BadgeTone:             ev.Tone,
+			StatusText:            ev.StatusText,
 			Connected:             dws.Connected,
 			Presence:              pres.Presence,
 			ConnectionCount:       pres.ConnectionCount,
@@ -528,11 +563,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
+	localNow := now.In(schedule.LoadLocation(tz))
 	serverClock := localNow.Format("3:04 PM")
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -549,7 +580,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) fetchPresenceAll(list []store.Workspace, force bool) map[string]slackx.Presence {
+func (s *Server) fetchPresenceAll(list []store.Workspace, byTeam map[string]daemon.WorkspaceStatus, force bool) map[string]slackx.Presence {
 	out := make(map[string]slackx.Presence, len(list))
 	now := s.deps.Now()
 
@@ -560,6 +591,11 @@ func (s *Server) fetchPresenceAll(list []store.Workspace, force bool) map[string
 			continue
 		}
 		if !force {
+			// Prefer the live presence the daemon already fetched for connected sessions
+			if dws, ok := byTeam[ws.TeamID]; ok && dws.Connected && dws.Presence != nil && (dws.Presence.OK || dws.Presence.Presence != "") {
+				out[ws.TeamID] = *dws.Presence
+				continue
+			}
 			if c, ok := s.presence[ws.TeamID]; ok && now.Sub(c.at) < presenceTTL {
 				out[ws.TeamID] = c.value
 				continue
@@ -598,99 +634,6 @@ func (s *Server) fetchPresenceAll(list []store.Workspace, force bool) map[string
 	}
 	wg.Wait()
 	return out
-}
-
-func computeBadge(ws store.Workspace, dws daemon.WorkspaceStatus, now time.Time, tz string) (string, string) {
-	if ws.TokenInvalid || (!dws.TokenValid && dws.TeamID != "") {
-		return "Expired", "error"
-	}
-	if ws.KeepOnlineActive(now) {
-		return "Stay online", "info"
-	}
-	if ws.Paused {
-		return "Paused", "warning"
-	}
-	if blk, ok := schedule.EvaluateCalendar(ws.Calendar, now, tz); ok {
-		if blk.Type == schedule.BlockOffline {
-			return "Calendar offline", "offline"
-		}
-		return "Calendar online", "success"
-	}
-	if ws.Schedule != nil && ws.Schedule.ManualOnly {
-		return "Manual", "muted"
-	}
-	if !schedule.InWindow(ws.Schedule, now, tz) {
-		return "Outside hours", "muted"
-	}
-	return "Active", "success"
-}
-
-func computeStatusText(ws store.Workspace, dws daemon.WorkspaceStatus, p slackx.Presence, now time.Time, tz string, daemonRunning bool) string {
-	if ws.TokenInvalid || p.Presence == "invalid" || (!dws.TokenValid && dws.TeamID != "") {
-		return "Session expired — paste fresh tokens to resume"
-	}
-	if !daemonRunning {
-		return "Daemon is not running"
-	}
-	if ws.KeepOnlineActive(now) {
-		if p.Presence == "away" && p.ManualAway {
-			return "You set yourself Away in Slack"
-		}
-		if p.Presence == "away" {
-			return "Showing away, reconnecting"
-		}
-		until, err := time.Parse(time.RFC3339, ws.KeepOnlineUntil)
-		if err == nil {
-			loc, lerr := time.LoadLocation(tz)
-			if lerr != nil {
-				loc = time.UTC
-			}
-			return "Staying online until " + until.In(loc).Format("3:04 PM")
-		}
-		return "Staying online"
-	}
-	if ws.Paused {
-		return "Paused manually"
-	}
-	activeBlk, hasBlk := schedule.EvaluateCalendar(ws.Calendar, now, tz)
-	if hasBlk && activeBlk.Type == schedule.BlockOffline {
-		msg := "Calendar offline until " + schedule.FormatCalendarClock(activeBlk.End)
-		if activeBlk.Note != "" {
-			msg += " (" + activeBlk.Note + ")"
-		}
-		return msg
-	}
-	if !hasBlk {
-		if ws.Schedule != nil && ws.Schedule.ManualOnly {
-			if schedule.CountUpcomingBlocks(ws.Calendar, now, tz) > 0 {
-				return "Off until next scheduled calendar block"
-			}
-			return "Off (manual only — use Calendar or Stay Online)"
-		}
-		if !schedule.InWindow(ws.Schedule, now, tz) {
-			return "Outside scheduled hours"
-		}
-	}
-	if !dws.Connected {
-		return "Connecting to Slack..."
-	}
-	if p.Presence == "away" && p.ManualAway {
-		return "You set yourself Away in Slack"
-	}
-	if p.Presence == "away" {
-		return "Showing away, reconnecting"
-	}
-	if hasBlk && activeBlk.Type == schedule.BlockOnline {
-		msg := "Keeping you green · calendar until " + schedule.FormatCalendarClock(activeBlk.End)
-		if activeBlk.Note != "" {
-			msg += " (" + activeBlk.Note + ")"
-		}
-		return msg
-	}
-	if p.Presence == "active" {
-		return "Keeping you green"
-	}
-	return "Connected"
 }
 
 func (s *Server) handleAddWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -1071,7 +1014,7 @@ func (s *Server) handleSetTimezone(w http.ResponseWriter, r *http.Request) {
 	}
 	tz := strings.TrimSpace(req.Timezone)
 	if tz != "" {
-		if _, err := time.LoadLocation(tz); err != nil {
+		if _, err := schedule.TryLoadLocation(tz); err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown timezone %q", tz))
 			return
 		}

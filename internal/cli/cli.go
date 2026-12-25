@@ -50,6 +50,10 @@ func Main() {
 		exit(stop())
 	case "status":
 		exit(status())
+	case "ping":
+		if !daemon.Ready() {
+			os.Exit(1)
+		}
 	case "daemon":
 		if err := runDaemon(); err != nil {
 			fmt.Fprintf(os.Stderr, "daemon: %v\n", err)
@@ -85,6 +89,7 @@ Commands:
   start        Start the background daemon
   stop         Stop being green
   status       Show daemon and workspace state
+  ping         Check whether the daemon socket is responding
   tui          Open the terminal dashboard (schedules, pause, add)
   web          Serve the password-protected Web UI dashboard
   snippet      Print the Chrome console snippet (xoxc only)
@@ -109,13 +114,26 @@ func runDaemon() error {
 	ctx, stopSig := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSig()
 
+	st, err := store.Open()
+	if err != nil {
+		return err
+	}
+	bridge := daemon.NewBridge()
+	pid := os.Getpid()
+
 	pw := os.Getenv("SLACKARR_WEB_PASSWORD")
 	srv, err := web.NewServer(web.Config{
 		Addr:             webAddr,
 		Password:         pw,
 		Version:          version,
 		AllowLockedSetup: true,
-	}, web.Dependencies{})
+	}, web.Dependencies{
+		Store:         st,
+		DaemonRunning: bridge.Running,
+		DaemonPID:     func() int { return pid },
+		ReadStatus:    bridge.Status,
+		ReloadDaemon:  bridge.Reload,
+	})
 	if err != nil {
 		return err
 	}
@@ -142,7 +160,7 @@ func runDaemon() error {
 		webErrCh <- err
 	}()
 
-	daemonErr := daemon.RunForegroundContext(daemonCtx)
+	daemonErr := daemon.RunForegroundWithBridge(daemonCtx, st, bridge)
 	webCancel()
 	webErr := <-webErrCh
 	if daemonErr != nil {

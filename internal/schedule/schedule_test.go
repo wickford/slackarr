@@ -259,3 +259,25 @@ func TestInWindowWithCalendarPrecedenceAndTimezone(t *testing.T) {
 		t.Fatalf("FormatCalendarClock(24:00) = %q", got)
 	}
 }
+
+func TestInspectAndLoadLocationCache(t *testing.T) {
+	loc1 := LoadLocation("America/New_York")
+	loc2 := LoadLocation("America/New_York")
+	if loc1 != loc2 || loc1.String() != "America/New_York" {
+		t.Fatalf("expected cached location pointer, got %p vs %p (%q)", loc1, loc2, loc1)
+	}
+	if LoadLocation("Invalid/Zone") != time.UTC {
+		t.Fatal("invalid zone must fall back to UTC")
+	}
+
+	recurring := &Window{ActiveDays: []string{"wednesday"}, StartTime: "09:00", EndTime: "17:00"}
+	blocks := []CalendarBlock{
+		{ID: "past", Date: "2026-12-23", Start: "08:00", End: "09:00", Type: BlockOnline},
+		{ID: "now", Date: "2026-12-23", Start: "12:00", End: "13:00", Type: BlockOffline, Note: "Lunch"},
+		{ID: "future", Date: "2026-12-24", Start: "09:00", End: "17:00", Type: BlockOnline},
+	}
+	st := Inspect(recurring, blocks, time.Date(2026, 12, 23, 12, 15, 0, 0, loc1), "America/New_York")
+	if st.ActiveBlock == nil || st.ActiveBlock.ID != "now" || !st.InWindow || st.ManualOnly || st.UpcomingCount != 2 {
+		t.Fatalf("unexpected Inspect result: %+v", st)
+	}
+}

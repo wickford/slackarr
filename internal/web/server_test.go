@@ -418,3 +418,63 @@ func TestCalendarAPIAndStatusBadges(t *testing.T) {
 		t.Fatalf("expected Calendar online + Sprint, got %q / %q", st.Workspaces[0].Badge, st.Workspaces[0].StatusText)
 	}
 }
+
+func TestETagCachingAndDaemonPresenceReuse(t *testing.T) {
+	srv, _, _, _ := newTestServer(t, Config{Addr: ":8787", Password: "secret-password", Version: "test"})
+	presenceCalls := 0
+	srv.deps.GetPresence = func(xoxc, xoxd, userID string) (slackx.Presence, error) {
+		presenceCalls++
+		return slackx.Presence{OK: true, Presence: "active", ConnectionCount: 3}, nil
+	}
+	srv.deps.ReadStatus = func() (daemon.Status, error) {
+		return daemon.Status{
+			Running: true,
+			Workspaces: []daemon.WorkspaceStatus{
+				{
+					TeamID: "T1", Name: "Acme", Connected: true, TokenValid: true, Status: "active",
+					Presence: &slackx.Presence{OK: true, Presence: "active", ConnectionCount: 2},
+				},
+			},
+		}, nil
+	}
+	h := srv.Handler()
+
+	// Asset returns ETag and honours If-None-Match -> 304 Not Modified
+	rec := doReq(t, h, "GET", "/calendar.js", nil, nil, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /calendar.js = %d", rec.Code)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag header on /calendar.js")
+	}
+	req304 := httptest.NewRequest("GET", "/calendar.js", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	h.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+		t.Fatalf("expected 304 with empty body, got %d (len %d)", rec304.Code, rec304.Body.Len())
+	}
+
+	// Login + add workspace
+	rec = doReq(t, h, "POST", "/api/auth/login", map[string]string{"password": "secret-password"}, nil, true)
+	cookies := rec.Result().Cookies()
+	_ = doReq(t, h, "POST", "/api/workspaces", map[string]string{
+		"name": "Acme", "xoxc": "xoxc-tok", "xoxd": "xoxd-cook",
+	}, cookies, true)
+
+	// Regular /api/state reuses daemon's live Presence (zero Slack HTTP calls)
+	rec = doReq(t, h, "GET", "/api/state", nil, cookies, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state = %d", rec.Code)
+	}
+	if presenceCalls != 0 {
+		t.Fatalf("expected 0 GetPresence calls when daemon provides live presence, got %d", presenceCalls)
+	}
+
+	// Explicit refresh=1 forces a live Slack check
+	rec = doReq(t, h, "GET", "/api/state?refresh=1", nil, cookies, false)
+	if rec.Code != http.StatusOK || presenceCalls != 1 {
+		t.Fatalf("expected refresh=1 to call GetPresence once, code=%d calls=%d", rec.Code, presenceCalls)
+	}
+}

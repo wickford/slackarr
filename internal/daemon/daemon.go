@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,20 +28,69 @@ import (
 )
 
 type WorkspaceStatus struct {
-	TeamID     string `json:"team_id"`
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Connected  bool   `json:"connected"`
-	TokenValid bool   `json:"token_valid"`
-	Uptime     int64  `json:"uptime"`
-	LastActive string `json:"last_activity,omitempty"`
-	Connects   int    `json:"connections"`
+	TeamID     string           `json:"team_id"`
+	Name       string           `json:"name"`
+	Status     string           `json:"status"`
+	Connected  bool             `json:"connected"`
+	TokenValid bool             `json:"token_valid"`
+	StartedAt  string           `json:"started_at,omitempty"`
+	Uptime     int64            `json:"uptime"`
+	LastActive string           `json:"last_activity,omitempty"`
+	Connects   int              `json:"connections"`
+	Presence   *slackx.Presence `json:"presence,omitempty"`
 }
 
 type Status struct {
 	Running    bool              `json:"running"`
 	Workspaces []WorkspaceStatus `json:"workspaces"`
 	UpdatedAt  string            `json:"updated_at"`
+}
+
+// Bridge lets a co-hosted Web UI in the same process read live daemon status
+// and trigger session reloads directly in memory without disk or Unix socket I/O.
+type Bridge struct {
+	running  atomic.Bool
+	mu       sync.RWMutex
+	sessions *sessionSet
+	kick     func()
+}
+
+func NewBridge() *Bridge { return &Bridge{} }
+
+func (b *Bridge) attach(sessions *sessionSet, kick func()) {
+	b.mu.Lock()
+	b.sessions = sessions
+	b.kick = kick
+	b.mu.Unlock()
+	b.running.Store(true)
+}
+
+func (b *Bridge) detach() {
+	b.running.Store(false)
+}
+
+func (b *Bridge) Running() bool { return b.running.Load() }
+
+func (b *Bridge) Status() (Status, error) {
+	b.mu.RLock()
+	sessions := b.sessions
+	b.mu.RUnlock()
+	running := b.running.Load()
+	if sessions == nil {
+		return Status{Running: running, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}, nil
+	}
+	return snapshot(running, sessions), nil
+}
+
+func (b *Bridge) Reload() error {
+	b.mu.RLock()
+	kick := b.kick
+	b.mu.RUnlock()
+	if !b.running.Load() || kick == nil {
+		return Reload()
+	}
+	kick()
+	return nil
 }
 
 type runtime struct {
@@ -184,11 +235,84 @@ func acquireLock() (*os.File, error) {
 	return f, nil
 }
 
+const (
+	maxDaemonLogBytes   = 2 << 20 // 2 MiB per log file, plus one rotated .1 backup
+	statusHeartbeat     = 60 * time.Second
+)
+
+type rotatingLog struct {
+	mu   sync.Mutex
+	path string
+	max  int64
+	f    *os.File
+	size int64
+}
+
+func openRotatingLog(path string, maxBytes int64) (*rotatingLog, error) {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	var size int64
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	rl := &rotatingLog{path: path, max: maxBytes, f: f, size: size}
+	if size >= maxBytes {
+		_ = rl.rotateLocked()
+	}
+	return rl, nil
+}
+
+func (r *rotatingLog) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil {
+		return 0, os.ErrClosed
+	}
+	if r.max > 0 && r.size+int64(len(p)) > r.max {
+		_ = r.rotateLocked()
+	}
+	n, err := r.f.Write(p)
+	r.size += int64(n)
+	return n, err
+}
+
+func (r *rotatingLog) rotateLocked() error {
+	if r.f != nil {
+		_ = r.f.Close()
+		r.f = nil
+	}
+	_ = os.Rename(r.path, r.path+".1")
+	f, err := os.OpenFile(r.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	r.f = f
+	r.size = 0
+	return nil
+}
+
+func (r *rotatingLog) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil {
+		return nil
+	}
+	err := r.f.Close()
+	r.f = nil
+	return err
+}
+
 func RunForeground() error {
-	return RunForegroundContext(context.Background())
+	return RunForegroundWithBridge(context.Background(), nil, nil)
 }
 
 func RunForegroundContext(parent context.Context) error {
+	return RunForegroundWithBridge(parent, nil, nil)
+}
+
+func RunForegroundWithBridge(parent context.Context, st *store.Store, bridge *Bridge) error {
 	if err := paths.EnsureDir(); err != nil {
 		return err
 	}
@@ -197,7 +321,7 @@ func RunForegroundContext(parent context.Context) error {
 		return err
 	}
 	defer lock.Close()
-	logf, err := os.OpenFile(paths.DaemonLog(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	logf, err := openRotatingLog(paths.DaemonLog(), maxDaemonLogBytes)
 	if err != nil {
 		return err
 	}
@@ -211,9 +335,11 @@ func RunForegroundContext(parent context.Context) error {
 	defer os.Remove(paths.DaemonPID())
 	defer os.Remove(paths.DaemonSock())
 
-	st, err := store.Open()
-	if err != nil {
-		return err
+	if st == nil {
+		st, err = store.Open()
+		if err != nil {
+			return err
+		}
 	}
 
 	ctx, cancel := context.WithCancel(parent)
@@ -227,6 +353,10 @@ func RunForegroundContext(parent context.Context) error {
 		case reload <- struct{}{}:
 		default:
 		}
+	}
+	if bridge != nil {
+		bridge.attach(sessions, kick)
+		defer bridge.detach()
 	}
 
 	var ln net.Listener
@@ -260,7 +390,20 @@ func RunForegroundContext(parent context.Context) error {
 
 	log.Printf("daemon starting")
 	syncSessions(ctx, st, sessions, heal, kick)
-	_ = writeStatus(true, sessions)
+	lastSig := ""
+	lastWrite := time.Time{}
+	flushStatus := func(force bool) {
+		snap := snapshot(true, sessions)
+		sig := statusSignature(snap)
+		if !force && sig == lastSig && time.Since(lastWrite) < statusHeartbeat {
+			return
+		}
+		if err := writeStatusSnapshot(snap); err == nil {
+			lastSig = sig
+			lastWrite = time.Now()
+		}
+	}
+	flushStatus(true)
 
 	tick := time.NewTicker(5 * time.Second)
 	sched := time.NewTicker(30 * time.Second)
@@ -276,10 +419,12 @@ func RunForegroundContext(parent context.Context) error {
 			return nil
 		case <-reload:
 			syncSessions(ctx, st, sessions, heal, kick)
+			flushStatus(false)
 		case <-sched.C:
 			syncSessions(ctx, st, sessions, heal, kick)
+			flushStatus(false)
 		case <-tick.C:
-			_ = writeStatus(true, sessions)
+			flushStatus(false)
 		}
 	}
 }
@@ -602,16 +747,60 @@ func snapshot(running bool, sessions *sessionSet) Status {
 			Uptime:     int64(s.Uptime.Seconds()),
 			Connects:   s.Connects,
 		}
+		if !s.StartedAt.IsZero() {
+			item.StartedAt = s.StartedAt.UTC().Format(time.RFC3339)
+		}
 		if !s.LastActive.IsZero() {
 			item.LastActive = s.LastActive.UTC().Format(time.RFC3339)
 		}
+		if s.Presence.OK || s.Presence.Presence != "" {
+			p := s.Presence
+			item.Presence = &p
+		}
 		out.Workspaces = append(out.Workspaces, item)
 	}
+	sort.Slice(out.Workspaces, func(i, j int) bool {
+		return out.Workspaces[i].TeamID < out.Workspaces[j].TeamID
+	})
 	return out
 }
 
+func statusSignature(st Status) string {
+	var sb strings.Builder
+	if st.Running {
+		sb.WriteByte('1')
+	} else {
+		sb.WriteByte('0')
+	}
+	for _, ws := range st.Workspaces {
+		sb.WriteByte('|')
+		sb.WriteString(ws.TeamID)
+		sb.WriteByte(':')
+		sb.WriteString(ws.Status)
+		sb.WriteByte(':')
+		sb.WriteString(strconv.FormatBool(ws.Connected))
+		sb.WriteByte(':')
+		sb.WriteString(strconv.FormatBool(ws.TokenValid))
+		sb.WriteByte(':')
+		sb.WriteString(strconv.Itoa(ws.Connects))
+		if ws.Presence != nil {
+			sb.WriteByte(':')
+			sb.WriteString(ws.Presence.Presence)
+			sb.WriteByte(':')
+			sb.WriteString(strconv.Itoa(ws.Presence.ConnectionCount))
+			sb.WriteByte(':')
+			sb.WriteString(strconv.FormatBool(ws.Presence.ManualAway))
+		}
+	}
+	return sb.String()
+}
+
 func writeStatus(running bool, sessions *sessionSet) error {
-	data, err := json.MarshalIndent(snapshot(running, sessions), "", "  ")
+	return writeStatusSnapshot(snapshot(running, sessions))
+}
+
+func writeStatusSnapshot(snap Status) error {
+	data, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return err
 	}

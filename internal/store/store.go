@@ -61,9 +61,22 @@ type workspaceFile struct {
 	Workspaces []Workspace `json:"workspaces"`
 }
 
+type fileStamp struct {
+	path    string
+	size    int64
+	modNano int64
+	ino     uint64
+	dev     uint64
+	valid   bool
+}
+
 type Store struct {
-	mu  sync.Mutex
-	key []byte
+	mu       sync.Mutex
+	aead     cipher.AEAD
+	cfgStamp fileStamp
+	cfgCache Config
+	wsStamp  fileStamp
+	wsCache  []Workspace
 }
 
 // withFileLock serialises a read-modify-write across processes; the daemon and
@@ -91,50 +104,167 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{key: key}, nil
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{aead: aead}, nil
+}
+
+func statStamp(path string) (fileStamp, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fileStamp{}, false, nil
+		}
+		return fileStamp{}, false, err
+	}
+	st := fileStamp{
+		path:    path,
+		size:    info.Size(),
+		modNano: info.ModTime().UnixNano(),
+		valid:   true,
+	}
+	if raw, ok := info.Sys().(*syscall.Stat_t); ok {
+		st.ino = raw.Ino
+		st.dev = uint64(raw.Dev)
+	}
+	return st, true, nil
+}
+
+func cloneConfig(cfg Config) Config {
+	out := cfg
+	if cfg.Autostart != nil {
+		v := *cfg.Autostart
+		out.Autostart = &v
+	}
+	return out
+}
+
+func cloneWorkspaces(src []Workspace) []Workspace {
+	if src == nil {
+		return nil
+	}
+	out := make([]Workspace, len(src))
+	for i, ws := range src {
+		if ws.UserInfo != nil {
+			u := *ws.UserInfo
+			ws.UserInfo = &u
+		}
+		if ws.Schedule != nil {
+			sc := *ws.Schedule
+			if ws.Schedule.ActiveDays != nil {
+				sc.ActiveDays = append([]string(nil), ws.Schedule.ActiveDays...)
+			}
+			ws.Schedule = &sc
+		}
+		if ws.Calendar != nil {
+			ws.Calendar = append([]schedule.CalendarBlock(nil), ws.Calendar...)
+		}
+		out[i] = ws
+	}
+	return out
 }
 
 func (s *Store) Config() (Config, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p := paths.ConfigFile()
+	stamp, exists, err := statStamp(p)
+	if err != nil {
+		return Config{}, err
+	}
+	if !exists {
+		s.cfgStamp = fileStamp{}
+		s.cfgCache = Config{}
+		return Config{}, nil
+	}
+	if s.cfgStamp.valid && s.cfgStamp == stamp {
+		return cloneConfig(s.cfgCache), nil
+	}
 	var cfg Config
-	ok, err := s.read(paths.ConfigFile(), &cfg)
+	ok, err := s.read(p, &cfg)
 	if err != nil || !ok {
 		return Config{}, err
 	}
+	s.cfgStamp = stamp
+	s.cfgCache = cloneConfig(cfg)
 	return cfg, nil
 }
 
 func (s *Store) SaveConfig(cfg Config) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p := paths.ConfigFile()
 	return withFileLock(func() error {
-		return s.write(paths.ConfigFile(), cfg)
+		if err := s.write(p, cfg); err != nil {
+			return err
+		}
+		if stamp, ok, err := statStamp(p); err == nil && ok {
+			s.cfgStamp = stamp
+			s.cfgCache = cloneConfig(cfg)
+		} else {
+			s.cfgStamp = fileStamp{}
+		}
+		return nil
 	})
 }
 
 func (s *Store) Workspaces() ([]Workspace, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p := paths.WorkspacesFile()
+	stamp, exists, err := statStamp(p)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		s.wsStamp = fileStamp{}
+		s.wsCache = nil
+		return nil, nil
+	}
+	if s.wsStamp.valid && s.wsStamp == stamp {
+		return cloneWorkspaces(s.wsCache), nil
+	}
 	var file workspaceFile
-	ok, err := s.read(paths.WorkspacesFile(), &file)
+	ok, err := s.read(p, &file)
 	if err != nil || !ok {
 		return nil, err
 	}
+	s.wsStamp = stamp
+	s.wsCache = cloneWorkspaces(file.Workspaces)
 	return file.Workspaces, nil
 }
 
 func (s *Store) SaveWorkspace(ws Workspace) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return withFileLock(func() error { return s.saveWorkspace(ws) })
+	_, err := s.UpsertWorkspace(ws)
+	return err
 }
 
-func (s *Store) saveWorkspace(ws Workspace) error {
-	var file workspaceFile
-	_, err := s.read(paths.WorkspacesFile(), &file)
-	if err != nil {
+// UpsertWorkspace inserts or updates a workspace under the store lock and
+// reports whether the workspace was newly added.
+func (s *Store) UpsertWorkspace(ws Workspace) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var added bool
+	err := withFileLock(func() error {
+		var err error
+		added, err = s.saveWorkspace(ws)
 		return err
+	})
+	return added, err
+}
+
+func (s *Store) saveWorkspace(ws Workspace) (bool, error) {
+	p := paths.WorkspacesFile()
+	var file workspaceFile
+	_, err := s.read(p, &file)
+	if err != nil {
+		return false, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	ws.UpdatedAt = now
@@ -171,7 +301,11 @@ func (s *Store) saveWorkspace(ws Workspace) error {
 		}
 		file.Workspaces = append(file.Workspaces, ws)
 	}
-	return s.write(paths.WorkspacesFile(), file)
+	if err := s.write(p, file); err != nil {
+		return false, err
+	}
+	s.refreshWorkspacesCache(p, file.Workspaces)
+	return !found, nil
 }
 
 func (s *Store) UpdateWorkspace(teamID string, fn func(*Workspace)) error {
@@ -181,8 +315,9 @@ func (s *Store) UpdateWorkspace(teamID string, fn func(*Workspace)) error {
 }
 
 func (s *Store) updateWorkspace(teamID string, fn func(*Workspace)) error {
+	p := paths.WorkspacesFile()
 	var file workspaceFile
-	ok, err := s.read(paths.WorkspacesFile(), &file)
+	ok, err := s.read(p, &file)
 	if err != nil {
 		return err
 	}
@@ -193,7 +328,11 @@ func (s *Store) updateWorkspace(teamID string, fn func(*Workspace)) error {
 		if file.Workspaces[i].TeamID == teamID {
 			fn(&file.Workspaces[i])
 			file.Workspaces[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-			return s.write(paths.WorkspacesFile(), file)
+			if err := s.write(p, file); err != nil {
+				return err
+			}
+			s.refreshWorkspacesCache(p, file.Workspaces)
+			return nil
 		}
 	}
 	return fmt.Errorf("workspace %s not found", teamID)
@@ -206,8 +345,9 @@ func (s *Store) RemoveWorkspace(teamID string) error {
 }
 
 func (s *Store) removeWorkspace(teamID string) error {
+	p := paths.WorkspacesFile()
 	var file workspaceFile
-	ok, err := s.read(paths.WorkspacesFile(), &file)
+	ok, err := s.read(p, &file)
 	if err != nil || !ok {
 		return err
 	}
@@ -218,17 +358,33 @@ func (s *Store) removeWorkspace(teamID string) error {
 		}
 	}
 	file.Workspaces = out
-	return s.write(paths.WorkspacesFile(), file)
+	if err := s.write(p, file); err != nil {
+		return err
+	}
+	s.refreshWorkspacesCache(p, file.Workspaces)
+	return nil
 }
 
 func (s *Store) ClearWorkspaces() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.wsStamp = fileStamp{}
+	s.wsCache = nil
 	// already-absent satisfies the postcondition
 	if err := os.Remove(paths.WorkspacesFile()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
+}
+
+func (s *Store) refreshWorkspacesCache(p string, list []Workspace) {
+	if stamp, ok, err := statStamp(p); err == nil && ok {
+		s.wsStamp = stamp
+		s.wsCache = cloneWorkspaces(list)
+	} else {
+		s.wsStamp = fileStamp{}
+		s.wsCache = nil
+	}
 }
 
 func (ws Workspace) KeepOnlineActive(now time.Time) bool {
@@ -373,33 +529,17 @@ func syncDir(dir string) error {
 }
 
 func (s *Store) encrypt(plain []byte) ([]byte, error) {
-	block, err := aes.NewCipher(s.key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, gcm.NonceSize())
+	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, err
 	}
-	return gcm.Seal(nonce, nonce, plain, nil), nil
+	return s.aead.Seal(nonce, nonce, plain, nil), nil
 }
 
 func (s *Store) decrypt(raw []byte) ([]byte, error) {
-	block, err := aes.NewCipher(s.key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) < gcm.NonceSize() {
+	if len(raw) < s.aead.NonceSize() {
 		return nil, errors.New("ciphertext too short")
 	}
-	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	return gcm.Open(nil, nonce, ct, nil)
+	nonce, ct := raw[:s.aead.NonceSize()], raw[s.aead.NonceSize():]
+	return s.aead.Open(nil, nonce, ct, nil)
 }

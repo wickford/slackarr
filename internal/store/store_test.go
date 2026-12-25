@@ -124,3 +124,52 @@ func TestSaveWorkspacePreservesCalendar(t *testing.T) {
 		t.Fatalf("expected calendar to survive reauth, got %+v", got.Calendar)
 	}
 }
+
+func TestStoreCacheIsolationAndUpsert(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	st1, err := Open()
+	if err != nil {
+		t.Fatalf("Open st1: %v", err)
+	}
+	st2, err := Open()
+	if err != nil {
+		t.Fatalf("Open st2: %v", err)
+	}
+
+	added, err := st1.UpsertWorkspace(Workspace{
+		Name:   "Acme",
+		TeamID: "T1",
+		Calendar: []schedule.CalendarBlock{
+			{ID: "b1", Date: "2026-12-25", Start: "09:00", End: "17:00", Type: schedule.BlockOnline},
+		},
+	})
+	if err != nil || !added {
+		t.Fatalf("first UpsertWorkspace = (%v, %v), want (true, nil)", added, err)
+	}
+	added, err = st1.UpsertWorkspace(Workspace{Name: "Acme Renamed", TeamID: "T1"})
+	if err != nil || added {
+		t.Fatalf("second UpsertWorkspace = (%v, %v), want (false, nil)", added, err)
+	}
+
+	// Mutating returned slice must not corrupt cached data
+	list, err := st1.Workspaces()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("Workspaces = (%d, %v)", len(list), err)
+	}
+	list[0].Name = "CORRUPTED"
+	list[0].Calendar[0].Note = "MUTATED"
+
+	fresh, err := st1.Workspaces()
+	if err != nil || fresh[0].Name != "Acme Renamed" || fresh[0].Calendar[0].Note != "" {
+		t.Fatalf("cache was mutated by caller: %+v", fresh[0])
+	}
+
+	// An external writer (st2) must invalidate st1's stat cache
+	if err := st2.UpdateWorkspace("T1", func(w *Workspace) { w.Paused = true }); err != nil {
+		t.Fatalf("st2.UpdateWorkspace: %v", err)
+	}
+	after, ok := st1.Workspace("T1")
+	if !ok || !after.Paused {
+		t.Fatalf("st1 did not observe st2's write: %+v ok=%v", after, ok)
+	}
+}
